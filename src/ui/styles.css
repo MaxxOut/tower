@@ -1,0 +1,108 @@
+/* Soft light cards, rounded corners, subtle shadows, terracotta accent (CONCEPT 11). */
+:root {
+  --bg: #f3eee8;
+  --card: #fbf8f4;
+  --card-2: #efe8df;
+  --text: #2f2924;
+  --muted: #8a7d72;
+  --accent: #c8643b;
+  --accent-soft: #f2dccf;
+  --line: rgb(60 40 20 / 0.08);
+  --shadow: 0 6px 20px rgb(80 50 30 / 0.12), 0 1px 3px rgb(80 50 30 / 0.08);
+  --radius: 22px;
+  --gutter: 16px;
+  --sky-top: #a9cbe6;
+  --sky-bottom: #f3eee8;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  color-scheme: light;
+}
+
+/* At night the cards darken along with the sky. */
+.night {
+  --card: #2a2f40;
+  --card-2: #343a4e;
+  --text: #ece6de;
+  --muted: #a39cab;
+  --accent-soft: #4a3a3a;
+  --line: rgb(255 255 255 / 0.08);
+  --shadow: 0 6px 20px rgb(0 0 0 / 0.3);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+body {
+  background: linear-gradient(to bottom, var(--sky-top), var(--sky-bottom) 70%);
+  color: var(--text);
+  font: 15px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+#ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+#ui .interactive,
+#ui button,
+#ui input,
+#ui label {
+  pointer-events: auto;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.card {
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition: background 0.6s, color 0.6s;
+}
+
+.round {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  transition: transform 0.15s, background 0.6s;
+}
+
+.round:active {
+  transform: scale(0.94);
+}
+
+.round svg {
+  width: 22px;
+  height: 22px;
+}

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#F3EEE8" />
+    <link rel="icon" href="./favicon.ico" sizes="48x48" />
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon-180x180.png" />
+    <title>Tower</title>
+    <style>
+      /* Loading screen: visible immediately, before scripts; removed after the first frame. */
+      #loading {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: grid;
+        place-items: center;
+        background: #f3eee8;
+        color: #6b5d52;
+        font: 600 15px/1.5 system-ui, sans-serif;
+        transition: opacity 0.5s;
+      }
+      #loading.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      /* Cubes drop into a stack; the loop repeats while loading. */
+      #loading .stack {
+        position: relative;
+        width: 80px;
+        height: 150px;
+        margin: 0 auto 14px;
+      }
+      #loading .cube {
+        position: absolute;
+        left: 50%;
+        width: 54px;
+        height: 30px;
+        margin-left: -27px;
+        border-radius: 5px;
+        box-shadow: inset 0 -5px 0 rgb(0 0 0 / 0.08);
+        opacity: 0;
+        animation: 2.6s cubic-bezier(0.3, 0, 0.3, 1) infinite;
+      }
+      #loading .c1 { bottom: 0; background: #f4c7b8; animation-name: c1; }
+      #loading .c2 { bottom: 32px; background: #c9dceb; animation-name: c2; --x: 6px; --r: 4deg; }
+      #loading .c3 { bottom: 64px; background: #cfe3d0; animation-name: c3; --x: -4px; --r: -3deg; }
+      #loading .c4 { bottom: 96px; background: #dccfe8; animation-name: c4; --x: 3px; --r: 2deg; }
+      @keyframes c1 {
+        0% { opacity: 0; transform: translateY(-140px); }
+        12% { opacity: 1; transform: translateY(0); }
+        15% { transform: translateY(-6px); }
+        18%, 88% { opacity: 1; transform: translateY(0); }
+        100% { opacity: 0; transform: translateY(0); }
+      }
+      @keyframes c2 {
+        0%, 18% { opacity: 0; transform: translate(var(--x), -140px) rotate(var(--r)); }
+        30% { opacity: 1; transform: translate(var(--x), 0) rotate(var(--r)); }
+        33% { transform: translate(var(--x), -6px) rotate(var(--r)); }
+        36%, 88% { opacity: 1; transform: translate(var(--x), 0) rotate(var(--r)); }
+        100% { opacity: 0; transform: translate(var(--x), 0) rotate(var(--r)); }
+      }
+      @keyframes c3 {
+        0%, 36% { opacity: 0; transform: translate(var(--x), -140px) rotate(var(--r)); }
+        48% { opacity: 1; transform: translate(var(--x), 0) rotate(var(--r)); }
+        51% { transform: translate(var(--x), -6px) rotate(var(--r)); }
+        54%, 88% { opacity: 1; transform: translate(var(--x), 0) rotate(var(--r)); }
+        100% { opacity: 0; transform: translate(var(--x), 0) rotate(var(--r)); }
+      }
+      @keyframes c4 {
+        0%, 54% { opacity: 0; transform: translate(var(--x), -140px) rotate(var(--r)); }
+        66% { opacity: 1; transform: translate(var(--x), 0) rotate(var(--r)); }
+        69% { transform: translate(var(--x), -6px) rotate(var(--r)); }
+        72%, 88% { opacity: 1; transform: translate(var(--x), 0) rotate(var(--r)); }
+        100% { opacity: 0; transform: translate(var(--x), 0) rotate(var(--r)); }
+      }
+      #loading .label {
+        text-align: center;
+        letter-spacing: 0.04em;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="scene"></canvas>
+    <div id="ui"></div>
+    <div id="loading">
+      <div>
+        <div class="stack"><div class="cube c1"></div><div class="cube c2"></div><div class="cube c3"></div><div class="cube c4"></div></div>
+        <div class="label">Tower</div>
+      </div>
+    </div>
+    <script type="module" src="/src/app/main.ts"></script>
+  </body>
+</html>
