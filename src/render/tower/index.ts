@@ -6,19 +6,21 @@
  * Flower pots are placed by the player (flower meter). Rendering only reads state.
  */
 import {
-  BoxGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, Mesh, MeshStandardMaterial, type Object3D, type Raycaster,
+  BoxGeometry, type BufferGeometry, EdgesGeometry, Group, LineBasicMaterial, LineSegments, type Material, Mesh, MeshStandardMaterial,
+  type Object3D, type Raycaster, Vector3,
 } from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLOOR_HEIGHT, FLOOR_SIZE as FS } from '@/core/config';
 import { freeSpots } from '@/core/flowers';
 import { canAddRoof, floorBottom, type Floor, type TowerState } from '@/core/tower';
 import { flickerFires, setInteriorNight, swayCat, swayRod } from '../furniture';
 import {
-  type TowerHit, type WindowStyle, GROW_ANIM_S, DROP_ANIM_S, mat, type Anim, easeOutBack, easeOutBounce,
+  type TowerHit, GROW_ANIM_S, setLampsNight, DROP_ANIM_S, mat, type Anim, easeOutBack, easeOutBounce,
 } from './shared';
 import { FloorView, flutter } from './floor';
-import { buildRoof } from './roof';
+import { buildRoof, setRoofNight } from './roof';
 
-export type { TowerHit, WindowStyle } from './shared';
+export type { TowerHit } from './shared';
 
 export class TowerView {
   readonly group = new Group();
@@ -32,15 +34,19 @@ export class TowerView {
   private free: { floor: number; side: number }[] | null = null;
   private seed = 0;
   private first = true;
-  private style: WindowStyle = 'glass';
   private roofKind: string | null = null;
   private roofPreview: string | null = null;
   private windmill: Group | null = null;
   private plantsAt = -1;
+  /** Static meshes of all floors merged together, per material (see `bake`). */
+  private readonly baked = new Group();
+  /** Which floors are in `baked` (seed and count); and when the house last changed (anim time). */
+  private bakedKey = '';
+  private changedAt = 0;
 
   constructor() {
     this.windmill = buildRoof(this.roof, null, 0);
-    this.group.add(this.roof);
+    this.group.add(this.roof, this.baked);
 
     const ghostGeo = new BoxGeometry(FS, FLOOR_HEIGHT - 0.05, FS);
     this.ghostMat = new MeshStandardMaterial({
@@ -61,13 +67,6 @@ export class TowerView {
     this.roofPreview = kind;
   }
 
-  /** Change window style — floors rebuild on the next sync (no animation). */
-  setWindowStyle(style: WindowStyle): void {
-    if (style === this.style) return;
-    this.style = style;
-    this.clear(this.seed);
-  }
-
   /** Sync with state. `next` — next floor for the outline, or null. */
   sync(tower: TowerState, next: Floor | null, now: number): void {
     if (tower.seed !== this.seed || tower.floors.length < this.floors.length) this.clear(tower.seed);
@@ -76,7 +75,7 @@ export class TowerView {
       let view = this.floors[i];
       const isNew = !view;
       if (!view) {
-        view = new FloorView(i, tower.seed, this.style);
+        view = new FloorView(i, tower.seed, tower.floors[i - 1]);
         this.floors.push(view);
         this.group.add(view.group);
       }
@@ -95,6 +94,8 @@ export class TowerView {
       }
     });
     this.first = false;
+    this.changedAt = now;
+    this.plantCache = null;
 
     const n = tower.floors.length;
     const top = tower.floors.at(-1);
@@ -111,7 +112,7 @@ export class TowerView {
     const wantRoof = this.roofPreview ?? tower.roof;
     if (wantRoof !== this.roofKind) {
       this.roofKind = wantRoof;
-      this.windmill = buildRoof(this.roof, wantRoof, this.seed);
+      this.windmill = buildRoof(this.roof, wantRoof, this.seed, top?.wallColor);
     }
     // Outline — the next floor or (once all floors are built) the roof.
     const roofReady = canAddRoof(tower);
@@ -142,6 +143,13 @@ export class TowerView {
       else a.obj.position.y = (a.obj.userData.baseY as number) + (1 - easeOutBounce(t)) * 3;
       if (t >= 1) this.anims.splice(i, 1);
     }
+    if (!this.anims.some(a => a.kind === 'grow')) {
+      for (const f of this.floors) f.consolidate();
+    }
+    // Bake the floors below the top once a new floor has settled in (a second after its animations, so the work
+    // doesn't pile onto the frames that build it). The top floor keeps growing — it stays out of the bake.
+    const key = `${this.seed}:${this.floors.length - 1}`;
+    if (key !== this.bakedKey && this.anims.length === 0 && time - this.changedAt > 1) this.bake(key);
     const pulse = 0.5 + 0.5 * Math.sin(time * 3);
     this.ghostMat.opacity = 0.1 + 0.15 * pulse;
     this.ghostLines.opacity = 0.5 + 0.5 * pulse;
@@ -156,7 +164,11 @@ export class TowerView {
     // At night glass is almost transparent and warm — rooms are visible.
     mat.glass.opacity = 0.35 - night * 0.25;
     mat.glass.emissiveIntensity = night * 0.18;
+    // Sky reflections (glints) fade at night.
+    mat.glass.envMapIntensity = 1.3 - night * 1.1;
     setInteriorNight(night, time);
+    setRoofNight(night, time);
+    setLampsNight(night);
     flickerFires(time);
     if (this.windmill) this.windmill.rotation.z = -time * 2.2;
     for (const f of this.floors) {
@@ -194,14 +206,62 @@ export class TowerView {
   }
 
   /** All plants of the house — where wind tears leaves from. */
-  plants(): Group[] {
-    return this.floors.flatMap(f => [...f.plantList]);
+  plants(): readonly Group[] {
+    this.plantCache ??= this.floors.flatMap(f => [...f.plantList]);
+    return this.plantCache;
+  }
+
+  private plantCache: Group[] | null = null;
+
+  /** Windsock spot on the roof: front corner of the parapet, or the ridge end of a pitched roof. */
+  sockAnchor(roof: string | null): Vector3 {
+    const w = FS + 0.24;
+    const local = roof === 'roof.pitched'
+      ? new Vector3(0, 1.41, w / 2 - 0.12)
+      : roof ? new Vector3(w / 2 - 0.05, 0.32, w / 2 - 0.05) : new Vector3(w / 2 - 0.12, 0.17, w / 2 - 0.12);
+    this.roof.updateMatrix();
+    return local.applyMatrix4(this.roof.matrix);
   }
 
   /** Bounds for the camera: height above water and horizontal radius. */
   bounds(floors: number, withGhost: boolean, roof: string | null): { height: number; radius: number } {
-    const roofH = roof === 'roof.windmill' ? 2.5 : roof === 'roof.pitched' ? 1.4 : roof ? 1.2 : 0.3;
+    const roofH = roof === 'roof.windmill' ? 2.5 : roof === 'roof.antenna' ? 2.0 : roof === 'roof.pitched' ? 1.4 : roof ? 1.2 : 0.3;
     return { height: floorBottom(floors) + (withGhost ? FLOOR_HEIGHT : roofH), radius: FS * 1.6 };
+  }
+
+  /**
+   * Static parts of all floors but the top one as one mesh per material: each floor alone is ~20 draw calls,
+   * the house together barely more. Floor meshes stay as the source (hidden). Lower floors no longer change
+   * (a floor is added only over a grown one), so this runs once per new floor.
+   */
+  private bake(key: string): void {
+    this.bakedKey = key;
+    for (const m of this.baked.children as Mesh[]) m.geometry.dispose();
+    this.baked.clear();
+    const byMaterial = new Map<Material, { geos: BufferGeometry[]; cast: boolean; receive: boolean }>();
+    for (const f of this.floors.slice(0, -1)) {
+      f.group.updateMatrix();
+      for (const m of f.merged()) {
+        m.visible = false;
+        let bucket = byMaterial.get(m.material as Material);
+        if (!bucket) {
+          bucket = { geos: [], cast: false, receive: false };
+          byMaterial.set(m.material as Material, bucket);
+        }
+        bucket.geos.push(m.geometry.clone().applyMatrix4(f.group.matrix));
+        bucket.cast ||= m.castShadow;
+        bucket.receive ||= m.receiveShadow;
+      }
+    }
+    for (const [material, { geos, cast, receive }] of byMaterial) {
+      const merged = mergeGeometries(geos);
+      for (const g of geos) g.dispose();
+      if (!merged) continue;
+      const mesh = new Mesh(merged, material);
+      mesh.castShadow = cast;
+      mesh.receiveShadow = receive;
+      this.baked.add(mesh);
+    }
   }
 
   private clear(seed: number): void {
@@ -211,6 +271,10 @@ export class TowerView {
     }
     this.floors.length = 0;
     this.anims.length = 0;
+    this.bakedKey = '';
+    for (const m of this.baked.children as Mesh[]) m.geometry.dispose();
+    this.baked.clear();
+    this.plantCache = null;
     this.seed = seed;
     this.first = true;
   }

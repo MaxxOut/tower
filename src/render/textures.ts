@@ -1,7 +1,95 @@
-import { CanvasTexture, RepeatWrapping, SRGBColorSpace, type Texture } from 'three';
+import { CanvasTexture, EquirectangularReflectionMapping, RepeatWrapping, SRGBColorSpace, type Texture } from 'three';
 import { createRng } from '@/core/rng';
 
 /** Procedural textures, drawn on a canvas at startup, no files. */
+
+/**
+ * Sky for reflections (glass, water): an equirectangular gradient with a sun and a few bright clouds.
+ * The bright spots are what makes windows and water flash and fade as the house turns.
+ */
+let skyReflectionTex: Texture | null = null;
+export function skyReflection(): Texture {
+  if (skyReflectionTex) return skyReflectionTex;
+  const w = 256;
+  const h = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  const sky = ctx.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, '#6F9CCB');
+  sky.addColorStop(0.45, '#CFE2F0');
+  sky.addColorStop(0.5, '#F4F1EA');
+  sky.addColorStop(0.52, '#7E9AA0');
+  sky.addColorStop(1, '#3E5458');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+  const glow = (x: number, y: number, r: number, alpha: number) => {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(255,255,255,${alpha})`);
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  };
+  // Sun, and soft clouds spread around the horizon (so some window is usually catching one).
+  glow(60, 34, 22, 1);
+  glow(60, 34, 7, 1);
+  const rng = createRng(19);
+  for (let i = 0; i < 9; i++) glow(rng() * w, 30 + rng() * 28, 10 + rng() * 14, 0.55 + rng() * 0.35);
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  tex.mapping = EquirectangularReflectionMapping;
+  skyReflectionTex = tex;
+  return tex;
+}
+
+/**
+ * Roof tiles: courses of rounded clay tiles, each a little different in tone, shaded darker where the next course
+ * overlaps. Courses stack along U (up the slope), tiles run along V; half-tile offset every other course.
+ * One repeat = 4 courses × 4 tiles; UVs are expected in meters (see ROOF_TILE).
+ */
+export const ROOF_TILE = { course: 0.1, width: 0.12 };
+export function roofTileTexture(size = 256): Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createRng(23);
+  const courses = 4;
+  const tiles = 4;
+  const cw = size / courses;
+  const tw = size / tiles;
+  ctx.fillStyle = '#7A3B2C';
+  ctx.fillRect(0, 0, size, size);
+  for (let c = 0; c < courses; c++) {
+    const x0 = c * cw;
+    for (let t = -1; t <= tiles; t++) {
+      const y0 = t * tw + (c % 2 ? tw / 2 : 0);
+      const light = 44 + rng() * 10;
+      const hue = 12 + rng() * 8;
+      // Along the course: lit at the exposed (lower) edge, darker under the overlap of the course above.
+      const g = ctx.createLinearGradient(x0, 0, x0 + cw, 0);
+      g.addColorStop(0, `hsl(${hue}, 48%, ${light}%)`);
+      g.addColorStop(0.75, `hsl(${hue}, 46%, ${light - 8}%)`);
+      g.addColorStop(1, `hsl(${hue}, 44%, ${light - 18}%)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      // Tile with a rounded lower edge (at x0) — the scalloped look.
+      ctx.moveTo(x0 + cw, y0 + 1);
+      ctx.lineTo(x0 + tw * 0.35, y0 + 1);
+      ctx.quadraticCurveTo(x0, y0 + 1, x0, y0 + tw / 2);
+      ctx.quadraticCurveTo(x0, y0 + tw - 1, x0 + tw * 0.35, y0 + tw - 1);
+      ctx.lineTo(x0 + cw, y0 + tw - 1);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  tex.wrapS = tex.wrapT = RepeatWrapping;
+  tex.repeat.set(1 / (courses * ROOF_TILE.course), 1 / (tiles * ROOF_TILE.width));
+  tex.anisotropy = 4;
+  return tex;
+}
 
 /** Ripple normal map: sum of sinusoids, seamless at the edges. */
 export function rippleNormalMap(size = 256): Texture {

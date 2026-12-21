@@ -1,5 +1,5 @@
 import {
-  FLOOR_GROW_MS, FLOOR_HEIGHT, FLOOR_KINDS, type FloorKind, FLOOR_SHIFT_MAX, FLOOR_SHIFT_STEP, FLOOR_TURN_MAX,
+  FLOOR_GROW_MS, FLOOR_HEIGHT, FLOOR_KINDS, GLAZINGS, type Glazing, type FloorKind, FLOOR_SHIFT_MAX, FLOOR_SHIFT_STEP, FLOOR_TURN_MAX,
   FLOOR_TURN_STEP, GROUND_FLOOR_HEIGHT, MAX_FLOORS, PLINTH_TOP, TURF, ROOF_KINDS, type RoofKind, ROOMS, STAGES,
   WALL_COLORS,
 } from './config';
@@ -27,6 +27,8 @@ export interface Floor {
   turn: number;
   /** Windows per side. */
   windows: number;
+  /** Balcony-side glazing (GLAZINGS); floors from before it was a choice are 'glass'. */
+  glazing: string;
   /** Ground floor: entrance side 0..3 (clockwise from +Z). Unused on other floors (v0.1 legacy). */
   balconySide: number;
   /** Axis of the balcony pair: 0 is sides 0 and 2, 1 is sides 1 and 3. Alternates every other floor. */
@@ -70,6 +72,7 @@ export function generateFloor(
     z: clamp((below?.z ?? 0) + range(rng, -shift, shift), FLOOR_SHIFT_MAX),
     turn: clamp((below?.turn ?? 0) + range(rng, -turn, turn), FLOOR_TURN_MAX),
     windows: rng() < 0.5 ? 2 : 3,
+    glazing: 'glass',
     balconySide: Math.floor(rng() * 4),
     // The next floor's balconies are rotated 90° relative to the one below.
     balconyAxis: below && index > 1 ? (below.balconyAxis + 1) % 2 : Math.floor(rng() * 2),
@@ -128,15 +131,17 @@ export function canAddFloor(tower: TowerState): boolean {
 export interface FloorChoice {
   color?: string;
   kind?: FloorKind;
+  glazing?: Glazing;
 }
 
-/** Place the next floor with the player's choice (color from WALL_COLORS, kind from FLOOR_KINDS); otherwise from the seed. */
+/** Place the next floor with the player's choice (color, kind, glazing); otherwise from the seed. */
 export function addFloor(tower: TowerState, now: number, choice: FloorChoice = {}): boolean {
   if (!canAddFloor(tower)) return false;
   const floor = nextFloor(tower, now);
   if (!floor) return false;
   if (choice.color && (WALL_COLORS as readonly string[]).includes(choice.color)) floor.wallColor = choice.color;
   if (choice.kind && FLOOR_KINDS.some(k => k.id === choice.kind)) floor.kind = choice.kind;
+  if (choice.glazing && GLAZINGS.includes(choice.glazing)) floor.glazing = choice.glazing;
   // The fishing rod needs a balcony or terrace.
   if (floor.kind === 'floor.window' && floor.room === 'room.fishing') floor.room = 'room.living';
   tower.floors.push(floor);

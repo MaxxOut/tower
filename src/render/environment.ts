@@ -1,23 +1,24 @@
 import {
-  BoxGeometry, CircleGeometry, Color, CylinderGeometry, DodecahedronGeometry, Group, IcosahedronGeometry,
+  BoxGeometry, CircleGeometry, Color, DodecahedronGeometry, Group, IcosahedronGeometry,
   InstancedMesh, Mesh, MeshStandardMaterial, Object3D, type Texture,
 } from 'three';
-import { FLOOR_SIZE, PLINTH_SIZE, PLINTH_TOP } from '@/core/config';
+import { DECK_WIDTH, FLOOR_SIZE, HOUSE_DECK, PLINTH_SIZE, PLINTH_TOP } from '@/core/config';
 import { createRng, pick, range } from '@/core/rng';
 import { addCaustics, causticUniforms } from './caustics';
 import { mergeStatic } from './merge';
-import { radialFade, rippleNormalMap, stoneCladTexture, turfTexture } from './textures';
+import { radialFade, rippleNormalMap, skyReflection, stoneCladTexture, turfTexture } from './textures';
 
-/** Path from the entrance to the pier (in entrance-side space): center x and half-width. */
+/** Path from the entrance to the boardwalk (in entrance-side space): center x and half-width. */
 export const PATH_X = -0.55;
 export const PATH_HALF = 0.32;
 
 /** Pebble-paved path: a dense scatter of flat stones of varying tone. */
 function pebblePath(): InstancedMesh {
-  const from = FLOOR_SIZE / 2 + 0.05;
-  const to = PLINTH_SIZE / 2 - 0.04;
+  const from = FLOOR_SIZE / 2 + HOUSE_DECK;
+  const to = PLINTH_SIZE / 2 - DECK_WIDTH;
   const count = 520;
-  const geo = new IcosahedronGeometry(1, 1);
+  // Flat stones: the lowest-detail icosahedron is enough (and 4× fewer triangles).
+  const geo = new IcosahedronGeometry(1, 0);
   const pebbles = new InstancedMesh(geo, new MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.85 }), count);
   const rng = createRng(41);
   const o = new Object3D();
@@ -38,11 +39,14 @@ function pebblePath(): InstancedMesh {
   return pebbles;
 }
 
+/** Boardwalk plank tones. */
+const DECK_TONES = ['#B08A62', '#A07B55', '#BA956C', '#957150'].map(c => new MeshStandardMaterial({ color: c, roughness: 0.95 }));
+
 /** Seabed depth. */
 export const BOTTOM_Y = -1.1;
 
 /**
- * "Water" environment (CONCEPT 8–9): base slab on water, pier on piles, sandy bottom with caustics.
+ * "Water" environment (CONCEPT 8–9): base slab on water with a boardwalk around, sandy bottom with caustics.
  * Water is translucent and fades out at the edge; behind it is only sky (page background).
  */
 export class WaterEnvironment {
@@ -68,6 +72,9 @@ export class WaterEnvironment {
       opacity: 0.85,
       alphaMap: radialFade(0.25),
       depthWrite: false,
+      // Sky reflection: glints on the ripples that move as the view turns.
+      envMap: skyReflection(),
+      envMapIntensity: 0.55,
     });
     this.water.normalScale.set(0.18, 0.18);
     const water = new Mesh(new CircleGeometry(11, 64), this.water);
@@ -114,6 +121,10 @@ export class WaterEnvironment {
     paving.receiveShadow = true;
     this.group.add(paving);
     this.ground = paving;
+    const deck = this.deck(PLINTH_SIZE / 2, DECK_WIDTH, 3, 31);
+    deck.add(this.deck(FLOOR_SIZE / 2 + HOUSE_DECK, HOUSE_DECK, 2, 32));
+    mergeStatic(deck, new Set());
+    this.group.add(deck);
 
   }
 
@@ -137,69 +148,46 @@ export class WaterEnvironment {
     return g;
   }
 
-  /** Pier is on the entrance side; rebuilt if the side changes (new game). */
+  /** Pebble path from the entrance door to the boardwalk; rebuilt if the side changes (new game). */
   setEntrance(side: number): void {
-    if (side === this.dockSide) return;
-    this.dockSide = side;
-    if (this.dockGroup) this.group.remove(this.dockGroup);
-    this.dockGroup = this.dock(side);
-    mergeStatic(this.dockGroup, new Set());
-    this.group.add(this.dockGroup);
+    if (side === this.pathSide) return;
+    this.pathSide = side;
+    if (this.path) this.group.remove(this.path);
+    this.path = new Group();
+    this.path.rotation.y = (side * Math.PI) / 2;
+    this.path.add(pebblePath());
+    this.group.add(this.path);
   }
 
-  private dockSide = -1;
-  private dockGroup: Group | null = null;
+  private pathSide = -1;
+  private path: Group | null = null;
 
   /**
-   * Pier: separate cross planks with gaps (uneven in height and tone), two lengthwise beams below
-   * and log piles down to the bottom. Faces the entrance door.
+   * Boardwalk: a square ring of boards between `half - width` and `half` from the center. On each side `rows` long
+   * boards with gaps, uneven in tone and height, laid pinwheel-style (each side covers one corner).
+   * Along the slab edge, and a narrower one around the house walls.
    */
-  private dock(side: number): Group {
+  private deck(half: number, width: number, rows: number, seed: number): Group {
     const g = new Group();
-    g.rotation.y = (side * Math.PI) / 2;
-    g.add(pebblePath());
-    const rng = createRng(31);
-    const length = 2.4;
-    const width = 1.1;
-    const deckY = PLINTH_TOP - 0.12;
-    const x0 = -0.55; // facing the door
-    const z0 = PLINTH_SIZE / 2;
-    const plankW = 0.17;
-    const gap = 0.035;
-    const tones = ['#9A7550', '#8C6845', '#A47E57', '#7F5E3F'].map(c => {
-      const m = new MeshStandardMaterial({ color: c, roughness: 0.95 });
-      addCaustics(m);
-      return m;
-    });
-    const plankGeo = new BoxGeometry(width, 0.05, plankW);
-    for (let z = z0 + plankW / 2; z < z0 + length; z += plankW + gap) {
-      const p = new Mesh(plankGeo, pick(rng, tones));
-      p.position.set(x0 + range(rng, -0.02, 0.02), deckY + range(rng, -0.008, 0.008), z);
-      p.rotation.set(range(rng, -0.015, 0.015), range(rng, -0.03, 0.03), range(rng, -0.02, 0.02));
-      p.castShadow = p.receiveShadow = true;
-      g.add(p);
-    }
-    // Beams under the planks.
-    const beamGeo = new BoxGeometry(0.08, 0.09, length);
-    for (const dx of [-width / 2 + 0.12, width / 2 - 0.12]) {
-      const b = new Mesh(beamGeo, tones[3]!);
-      b.position.set(x0 + dx, deckY - 0.07, z0 + length / 2);
-      b.castShadow = true;
-      g.add(b);
-    }
-    // Log piles to the bottom, slightly varying thickness and tilt.
-    const logMat = new MeshStandardMaterial({ color: '#6B4E36', roughness: 1 });
-    addCaustics(logMat);
-    for (const dz of [0.5, 1.45, length - 0.08]) {
-      for (const dx of [-width / 2 + 0.06, width / 2 - 0.06]) {
-        const r = range(rng, 0.055, 0.075);
-        const top = deckY + (dz > length - 0.2 ? 0.18 : -0.02);
-        const log = new Mesh(new CylinderGeometry(r, r * 1.1, top - BOTTOM_Y, 9), logMat);
-        log.position.set(x0 + dx, (top + BOTTOM_Y) / 2, z0 + dz);
-        log.rotation.set(range(rng, -0.03, 0.03), 0, range(rng, -0.03, 0.03));
-        log.castShadow = true;
-        g.add(log);
+    const rng = createRng(seed);
+    const gap = 0.025;
+    const boardW = (width - gap * rows) / rows;
+    const length = 2 * half - width;
+    for (let k = 0; k < 4; k++) {
+      const side = new Group();
+      side.rotation.y = (k * Math.PI) / 2;
+      for (let r = 0; r < rows; r++) {
+        // Boards are shorter than the side: two pieces per row with a seam at a random place.
+        const seam = range(rng, 0.3, 0.7) * length;
+        for (const [from, to] of [[0, seam], [seam, length]] as const) {
+          const board = new Mesh(new BoxGeometry(to - from - 0.01, 0.05, boardW), pick(rng, DECK_TONES));
+          board.position.set(-half + (from + to) / 2, PLINTH_TOP + 0.075 + range(rng, -0.006, 0.006), half - gap - boardW / 2 - r * (boardW + gap));
+          board.rotation.set(0, range(rng, -0.004, 0.004), range(rng, -0.01, 0.01));
+          board.castShadow = board.receiveShadow = true;
+          side.add(board);
+        }
       }
+      g.add(side);
     }
     return g;
   }
@@ -210,6 +198,7 @@ export class WaterEnvironment {
   update(time: number, night: number): void {
     this.normal.offset.set(time * 0.004, time * 0.0025);
     this.water.color.copy(this.dayWater).lerp(this.nightWater, night);
+    this.water.envMapIntensity = 0.55 * (1 - night * 0.8);
     causticUniforms.uCausticTime.value = time;
     causticUniforms.uCausticStrength.value = this.caustics ? 1 - night : 0;
     causticUniforms.uDeepColor.value.copy(this.deepDay).lerp(this.nightWater, night);

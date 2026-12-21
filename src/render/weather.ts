@@ -7,7 +7,7 @@ import { createRng } from '@/core/rng';
 
 /**
  * Weather is visual only for now (CONCEPT 8; weather logic is stage 4): clouds dim the sun,
- * fog adds haze, rain and downpour add slanted streaks, ripples on water and streams from roof corners.
+ * fog adds haze, rain and downpour add slanted streaks, and ripples on water.
  * No snow, since we have grass. In clear weather fish occasionally make ripples.
  */
 export type Weather = 'clear' | 'cloudy' | 'fog' | 'rain' | 'storm';
@@ -16,8 +16,6 @@ const RADIUS = 10;
 /** Height rain falls from: above the top of the frame even for a tall house. */
 const TOP = 26;
 const RAIN = 2800;
-/** Roof streams: drops per stream. */
-const DRIPS = 24;
 const RINGS = 40;
 const RING_LIFE = 1.4;
 
@@ -35,10 +33,6 @@ export class WeatherView {
   private readonly rings: Ripple[] = [];
   private readonly rng = createRng(5);
   private weather: Weather = 'clear';
-  /** Streams: where they flow from (roof corners) and to (ground). */
-  readonly streams: LineSegments;
-  private sources: { x: number; y: number; z: number }[] = [];
-  private groundY = 0.6;
   /** Smooth rain strength transition 0..1. */
   private amount = 0;
   private nextCalm = 0;
@@ -58,15 +52,6 @@ export class WeatherView {
     );
     this.rain.frustumCulled = false;
     this.rain.visible = false;
-
-    const streamGeo = new BufferGeometry();
-    streamGeo.setAttribute('position', new Float32BufferAttribute(new Float32Array(4 * DRIPS * 6), 3));
-    this.streams = new LineSegments(
-      streamGeo,
-      new LineBasicMaterial({ color: '#DDEBF5', transparent: true, opacity: 0.7, depthWrite: false }),
-    );
-    this.streams.frustumCulled = false;
-    this.streams.visible = false;
 
     const ringGeo = new RingGeometry(0.9, 1, 32).rotateX(-Math.PI / 2);
     for (let i = 0; i < RINGS; i++) {
@@ -93,12 +78,6 @@ export class WeatherView {
     return this.weather === 'fog' ? 1 : this.weather === 'storm' ? 0.35 : 0;
   }
 
-  /** Where streams flow from (roof corners) and where the ground is. */
-  setStreams(sources: { x: number; y: number; z: number }[], groundY: number): void {
-    this.sources = sources.slice(0, 4);
-    this.groundY = groundY;
-  }
-
   update(time: number, dt: number): void {
     const raining = this.weather === 'rain' || this.weather === 'storm';
     const storm = this.weather === 'storm';
@@ -116,31 +95,16 @@ export class WeatherView {
         const x = this.rainBase[i * 3]!;
         const z = this.rainBase[i * 3 + 2]!;
         const y = i < shown ? ((((this.rainBase[i * 3 + 1]! - time * speed) % TOP) + TOP) % TOP) - 1 : -100;
-        arr.set([x, y, z, x + slant, y + 0.35, z + slant * 0.5], i * 6);
+        const o = i * 6;
+        arr[o] = x;
+        arr[o + 1] = y;
+        arr[o + 2] = z;
+        arr[o + 3] = x + slant;
+        arr[o + 4] = y + 0.35;
+        arr[o + 5] = z + slant * 0.5;
       }
       pos.needsUpdate = true;
       (this.rain.material as LineBasicMaterial).opacity = 0.35 + 0.2 * this.amount;
-    }
-
-    // Streams from roof corners: streak drops run down to the ground.
-    this.streams.visible = this.amount > 0.05 && this.sources.length > 0;
-    if (this.streams.visible) {
-      const pos = this.streams.geometry.getAttribute('position') as Float32BufferAttribute;
-      const arr = pos.array as Float32Array;
-      arr.fill(0);
-      this.sources.forEach((src, s) => {
-        const fall = src.y - this.groundY;
-        for (let d = 0; d < DRIPS; d++) {
-          const k = (time * (1.6 + this.amount) + d / DRIPS + s * 0.13) % 1;
-          // Accelerates toward the ground, slightly deflected by wind.
-          const y = src.y - fall * k * k;
-          const off = k * 0.08;
-          const o = (s * DRIPS + d) * 6;
-          arr.set([src.x + off, y, src.z, src.x + off, y - 0.12 - k * 0.1, src.z], o);
-        }
-      });
-      pos.needsUpdate = true;
-      (this.streams.material as LineBasicMaterial).opacity = 0.75 * Math.min(1, this.amount * 2);
     }
 
     // Ripples: frequent in rain, occasional in clear weather (fish).

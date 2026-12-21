@@ -7,12 +7,13 @@ import { clockText, dayPhase, nightness } from '@/core/time';
 import {
   addFloor, addRoof, canAddFloor, canAddRoof, type FloorChoice, floorHeight, nextFloor, stageOf,
 } from '@/core/tower';
-import { MAX_FLOORS, type RoofKind } from '@/core/config';
+import { FLOOR_SIZE, MAX_FLOORS, type RoofKind, WIPE_RADIUS } from '@/core/config';
 import { type Hit, View } from '@/render/view';
 import App from '@/ui/App.vue';
 import InstallView from '@/ui/InstallView.vue';
 import '@/ui/styles.css';
 import { DEV_TOOLS } from './devtools';
+import { forget, shelve, shelved } from './houses';
 import { actions, controls, hud } from './hud';
 import { isStandalone, webAllowed } from './install';
 import { settings } from './settings';
@@ -79,17 +80,33 @@ async function boot(): Promise<void> {
     navigator.vibrate?.(ms);
   };
 
-  /** Finger care (CONCEPT 6): on a wall it pulls ivy, on the slab it flattens grass. */
-  const care = (hit: Hit | null) => {
-    if (!hit) return;
-    if (hit.kind === 'wall') {
-      const floor = state.tower.floors[hit.floor];
-      if (floor && wipe(floor, hit.side, hit.u, hit.v, floorHeight(hit.floor)) > 0.01) {
-        view.syncCare(state.tower);
-        buzz(4);
-      }
-    } else if (hit.kind === 'ground') {
-      view.pressGrass(hit.x, hit.z);
+  /** Finger care (CONCEPT 6): on a wall it pulls ivy. */
+  let careDirty = false;
+  let lastWipe: Extract<Hit, { kind: 'wall' }> | null = null;
+  const care = (hit: Hit | null, start: boolean) => {
+    if (start) lastWipe = null;
+    if (hit?.kind !== 'wall') {
+      lastWipe = null;
+      return;
+    }
+    const floor = state.tower.floors[hit.floor];
+    if (!floor) return;
+    const height = floorHeight(hit.floor);
+    // A fast swipe skips across the wall between events: wipe along the stroke, not just at its points.
+    const prev = lastWipe?.floor === hit.floor && lastWipe.side === hit.side ? lastWipe : null;
+    const meters = prev ? Math.hypot((hit.u - prev.u) * FLOOR_SIZE, (hit.v - prev.v) * height) : 0;
+    const steps = Math.min(20, Math.ceil(meters / (WIPE_RADIUS * 0.5)));
+    let removed = 0;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      removed += wipe(floor, hit.side, prev!.u + (hit.u - prev!.u) * t, prev!.v + (hit.v - prev!.v) * t, height) / steps;
+    }
+    if (!steps) removed = wipe(floor, hit.side, hit.u, hit.v, height);
+    lastWipe = hit;
+    if (removed > 0.01) {
+      // Ivy is rebuilt in the frame loop: pointer events can come several times per frame.
+      careDirty = true;
+      buzz(4);
     }
   };
 
@@ -106,7 +123,7 @@ async function boot(): Promise<void> {
         }
       }
     },
-    care: hit => care(hit),
+    care: (hit, start) => care(hit, start),
   });
   watch(() => controls.rotate || controls.placing, on => (view.rotateMode = on), { immediate: true });
   watch(() => controls.weather, w => view.setWeather(w), { immediate: true });
@@ -131,16 +148,6 @@ async function boot(): Promise<void> {
     signature = sig;
     view.syncTower(t, canAddFloor(t) ? nextFloor(t, Date.now()) : null, time);
   };
-
-  // Window type is visual only: rebuild the floors.
-  watch(
-    () => settings.windowStyle,
-    style => {
-      view.setWindowStyle(style);
-      signature = '';
-    },
-    { immediate: true },
-  );
 
   const replaceState = async (next: GameState) => {
     state = next;
@@ -167,12 +174,26 @@ async function boot(): Promise<void> {
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 1000);
     },
+    // The current house goes to the shelf (houses.ts) instead of being lost.
     async importSave(file: File) {
-      await replaceState(deserialize(await file.text()));
+      const next = deserialize(await file.text());
+      shelve(state);
+      await replaceState(next);
     },
     async resetGame() {
+      shelve(state);
       await replaceState(newGame(Date.now()));
     },
+    async switchHouse(seed: number) {
+      const entry = shelved(seed);
+      if (!entry) return;
+      // Parse first: a broken entry must not cost the current house.
+      const next = deserialize(entry.save);
+      forget(seed);
+      shelve(state);
+      await replaceState(next);
+    },
+    forgetHouse: (seed: number) => forget(seed),
     saveNow: save,
     resetView: () => view.resetView(),
     devSkip(hours: number) {
@@ -192,6 +213,8 @@ async function boot(): Promise<void> {
         state: () => state,
         /** Draw calls and triangles per frame, for optimization. */
         info: () => ({ ...view.renderer.info.render }),
+        breakdown: () => view.breakdown(),
+        view,
         /** Neglect check: "away" for N hours. */
         skip: (hours: number) => (state.lastSeen -= hours * 3600 * 1000),
       },
@@ -210,8 +233,8 @@ async function boot(): Promise<void> {
   measure();
 
   watch(
-    () => [settings.resolutionScale, settings.shadows, settings.caustics] as const,
-    ([scale, shadows, caustics]) => view.setQuality(scale, shadows, caustics),
+    () => [settings.resolutionScale, settings.shadows, settings.caustics, settings.grass] as const,
+    ([scale, shadows, caustics, grass]) => view.setQuality(scale, shadows, caustics, grass),
     { immediate: true },
   );
 
@@ -228,6 +251,8 @@ async function boot(): Promise<void> {
   let fpsTime = 0;
   let hudTime = 0;
   let firstFrame = true;
+  /** Dev: offset of the day from real time (fraction of day), set by the time buttons. */
+  let phaseShift = 0;
 
   const frame = (now: number) => {
     requestAnimationFrame(frame);
@@ -246,8 +271,18 @@ async function boot(): Promise<void> {
     const clock = Date.now();
     advance(state, clock, settings.timeScale);
     syncTower(time);
-    const phase =
-      controls.devPhase ?? (Number.isFinite(forcedPhase) ? forcedPhase : dayPhase(clock, settings.dayLengthMin * 60 * 1000));
+    if (careDirty) {
+      careDirty = false;
+      view.syncCare(state.tower);
+    }
+    const realPhase = dayPhase(clock, settings.dayLengthMin * 60 * 1000);
+    if (controls.timeJump !== null) {
+      // Rewind the day to the chosen time; it keeps running from there.
+      phaseShift = controls.timeJump === 'auto' ? 0 : (((controls.timeJump - realPhase) % 1) + 1) % 1;
+      controls.timeShifted = phaseShift !== 0;
+      controls.timeJump = null;
+    }
+    const phase = Number.isFinite(forcedPhase) ? forcedPhase : (realPhase + phaseShift) % 1;
     view.draw(dtMs / 1000, time, phase);
 
     if (firstFrame) {

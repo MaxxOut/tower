@@ -6,14 +6,14 @@ import { DEV_TOOLS } from './devtools';
  * Each value is checked against allowed ones; unknown → default (new keys need no migrations).
  */
 export const OPTIONS = {
-  /** Glazing on balcony sides: full-wall glass or door + window. */
-  windowStyle: ['glass', 'door'],
   showFps: [true, false],
   /** 0 means no limit. */
-  fpsLimit: [0, 60, 30],
+  fpsLimit: [0, 60, 30, 24],
   resolutionScale: [1, 0.85, 0.75, 0.5],
   shadows: [true, false],
   caustics: [true, false],
+  /** Grass on the slab and green roofs: the most fill-heavy thing on screen. */
+  grass: [true, false],
   /** Length of a game day, in real-time minutes. */
   dayLengthMin: [20, 60, 180, 1440],
   /** Time acceleration, for development only. */
@@ -24,14 +24,15 @@ type Options = typeof OPTIONS;
 export type Settings = { -readonly [K in keyof Options]: Options[K][number] };
 
 export const DEFAULTS: Settings = {
-  windowStyle: 'glass',
   showFps: true,
-  fpsLimit: 60,
+  fpsLimit: 24,
   resolutionScale: 1,
   shadows: true,
   caustics: true,
+  grass: true,
   dayLengthMin: 60,
-  timeScale: 1,
+  // While the game is in development, the dev build runs ×600 out of the box (release builds force ×1 in `load`).
+  timeScale: DEV_TOOLS ? 600 : 1,
 };
 
 const KEY = 'tower.settings';

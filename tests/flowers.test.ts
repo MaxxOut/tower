@@ -31,14 +31,14 @@ describe('flowers', () => {
     expect(new Set(t.flowers.placed.map(f => f.slot)).size).toBe(FLOWERS_PER_SPOT);
   });
 
-  it('terrace has one spot, window has two (window boxes)', () => {
+  it('terrace has no flower spots, window has two (ring holders)', () => {
     const t = createTower(1, 0);
     grow(t, 1e12);
     addFloor(t, 0, { kind: 'floor.terrace' });
     grow(t, 1e12);
     addFloor(t, 0, { kind: 'floor.window', color: '#CFE3D0' });
     grow(t, 1e12);
-    expect(freeSpots(t).filter(s => s.floor === 1)).toHaveLength(1);
+    expect(freeSpots(t).filter(s => s.floor === 1)).toHaveLength(0);
     expect(freeSpots(t).filter(s => s.floor === 2)).toHaveLength(2);
     expect(t.floors[2]!.wallColor).toBe('#CFE3D0');
     expect(t.floors[2]!.room).not.toBe('room.fishing');

@@ -3,7 +3,7 @@ import { BoxGeometry, type BufferGeometry } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLOOR_SIZE as FS } from '@/core/config';
 import { floorKind, type Floor } from '@/core/tower';
-import { type WindowStyle, HALF, BALCONY_W } from './shared';
+import { HALF, BALCONY_W } from './shared';
 
 export interface Opening {
   x: number;
@@ -18,9 +18,9 @@ export interface Opening {
 
 /**
  * Openings of side `k` of floor `index`. Windows only on balcony sides (ground floor — the entrance side
- * and the opposite one); other walls are blank.
+ * and the opposite one); other walls are blank. `shift`: the balcony on this side is moved along the wall.
  */
-export function openings(floor: Floor, index: number, k: number, h: number, style: WindowStyle): Opening[] {
+export function openings(floor: Floor, index: number, k: number, h: number, shift = 0): Opening[] {
   const top = h - 0.22;
   /** Large glazing: narrower than the balcony (balcony doesn't hit the glass), top 10% below the ceiling. */
   const glassW = BALCONY_W - 0.2;
@@ -43,10 +43,12 @@ export function openings(floor: Floor, index: number, k: number, h: number, styl
       ? [{ x: 0, w: glassW, y0: 0.07, y1: glassTop, kind: 'glassDoor' }]
       : [{ x: 0, w: FS - 0.5, y0: h * 0.36, y1: top, kind: 'window' }];
   }
-  if (style === 'glass') return [{ x: 0, w: glassW, y0: 0.07, y1: glassTop, kind: 'glassDoor' }];
+  if (floor.glazing !== 'door') return [{ x: shift, w: glassW, y0: 0.07, y1: glassTop, kind: 'glassDoor' }];
+  // Door and window, kept inside the wall when the balcony is shifted.
+  const dx = Math.max(-0.12, Math.min(0.12, shift));
   return [
-    { x: -0.45, w: 0.6, y0: 0.07, y1: top, kind: 'glassDoor' },
-    { x: 0.55, w: 0.8, y0: h * 0.36, y1: top, kind: 'window' },
+    { x: -0.45 + dx, w: 0.6, y0: 0.07, y1: top, kind: 'glassDoor' },
+    { x: 0.55 + dx, w: 0.8, y0: h * 0.36, y1: top, kind: 'window' },
   ];
 }
 

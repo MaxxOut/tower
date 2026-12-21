@@ -1,23 +1,26 @@
 import {
-  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, InstancedMesh, Matrix4, MeshStandardMaterial, Object3D,
-  Vector4, type WebGLProgramParametersWithUniforms,
+  BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Group, InstancedMesh, MeshLambertMaterial, MeshStandardMaterial,
+  Object3D, type WebGLProgramParametersWithUniforms,
 } from 'three';
-import { FLOOR_SIZE, PLINTH_SIZE, PLINTH_TOP } from '@/core/config';
+import { DECK_WIDTH, FLOOR_SIZE, HOUSE_DECK, PLINTH_SIZE, PLINTH_TOP } from '@/core/config';
 import { createRng, range, subSeed } from '@/core/rng';
 import type { Tuft } from '@/core/care';
 import { PATH_HALF, PATH_X } from './environment';
 import { WIND_GLSL, windDriven, windUniforms } from './wind';
 
 /**
- * Grass on the slab: a solid carpet of blades in one InstancedMesh (like train_station, but simpler).
- * Blade height follows the nearest tuft's growth (core/care.ts): the carpet thickens and grows over time.
- * Blades sway on the GPU and flatten under the finger (they aren't pulled out).
+ * Grass on the slab: clumps of blades around tufts (core/care.ts) plus a sparse scatter between them,
+ * rare tall stems and meadow flowers on thin stalks. Height follows the nearest tuft's growth.
+ * All of it sways on the GPU with the shared wind; the finger doesn't touch it.
  */
-/** Blades on the whole slab: a solid carpet around the house. */
-const BLADES_TOTAL = 9000;
-/** Finger flattening radius, m; seconds for grass to straighten back. */
-const PRESS_RADIUS = 0.45;
-const PRESS_FADE_S = 0.6;
+const CLUMP_BLADES = 2600;
+const SCATTER_BLADES = 900;
+const TALL_STEMS = 60;
+const FLOWERS = 140;
+const BLADES_TOTAL = CLUMP_BLADES + SCATTER_BLADES + TALL_STEMS + FLOWERS;
+/** Clump radius around a tuft, m. */
+const CLUMP_RADIUS = 0.32;
+const FLOWER_COLORS = ['#FFFFFF', '#FFF3B0', '#F7C6D9', '#C9B6F2', '#FFD27A', '#F4A3A3'];
 
 /** Blade: a tapering curved strip of height 1, base at origin. */
 function bladeGeometry(): BufferGeometry {
@@ -41,7 +44,56 @@ function bladeGeometry(): BufferGeometry {
   return g;
 }
 
+/** Flower head: a flat ring of five petals at the top of a unit-height stalk (y = 1), center darker. */
+function flowerGeometry(): BufferGeometry {
+  const pos: number[] = [];
+  const col: number[] = [];
+  const petals = 5;
+  for (let k = 0; k < petals; k++) {
+    const a = (k / petals) * Math.PI * 2;
+    const b = a + Math.PI / petals;
+    const c = a - Math.PI / petals;
+    // Petal: a rhombus from the center outward.
+    const p = [[0, 0], [Math.cos(c) * 0.45, Math.sin(c) * 0.45], [Math.cos(a), Math.sin(a)], [Math.cos(b) * 0.45, Math.sin(b) * 0.45]];
+    for (const i of [0, 1, 2, 0, 2, 3]) {
+      pos.push(p[i]![0]!, 1, p[i]![1]!);
+      const v = i === 0 ? 0.55 : 1;
+      col.push(v, v * 0.95, v * 0.7);
+    }
+  }
+  const g = new BufferGeometry();
+  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new Float32BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * Slab grass shader: wind grows with height above the instance root (instances stand at their root).
+ * Lambert, not Standard: thousands of overlapping blades are the most fill-heavy thing on screen.
+ */
+function grassMaterial(vertexColors: boolean): MeshLambertMaterial {
+  const material = new MeshLambertMaterial({ side: DoubleSide, color: '#ffffff', vertexColors });
+  material.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
+    Object.assign(shader.uniforms, windUniforms);
+    shader.vertexShader = `${WIND_GLSL}\n${shader.vertexShader}`.replace(
+      '#include <project_vertex>',
+      `vec4 mvPosition = vec4(transformed, 1.0);
+      vec4 root = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+      mvPosition = instanceMatrix * mvPosition;
+      float h = max(mvPosition.y - root.y, 0.0);
+      // Wind with gust waves: blade tips move more.
+      mvPosition.xz += windOffset(root.xyz, h * h * 1.6 + h * 0.12);
+      mvPosition = modelViewMatrix * mvPosition;
+      gl_Position = projectionMatrix * mvPosition;`,
+    );
+  };
+  material.customProgramCacheKey = () => `grass-${vertexColors}`;
+  return material;
+}
+
 interface Blade {
+  kind: 'blade' | 'tall' | 'flower';
   x: number;
   z: number;
   /** Nearest tuft, which drives growth. */
@@ -49,6 +101,8 @@ interface Blade {
   turn: number;
   height: number;
   width: number;
+  /** Flower head radius (flowers only). */
+  head: number;
 }
 
 /** Grass patch (green terrace roofs): w × d, roots at y = 0, swayed by the shared wind. */
@@ -56,6 +110,11 @@ const patchMat = windDriven(
   new MeshStandardMaterial({ side: DoubleSide, roughness: 0.85, color: '#ffffff' }),
   { strength: 0.9, fromY: true },
 );
+/** Show or hide the green-roof patches (graphics setting). */
+export function setGrassPatches(on: boolean): void {
+  patchMat.visible = on;
+}
+
 export function grassPatch(w: number, d: number, count: number, seed: number): InstancedMesh {
   const mesh = new InstancedMesh(patchGeometry, patchMat, count);
   const rng = createRng(seed);
@@ -76,42 +135,23 @@ export function grassPatch(w: number, d: number, count: number, seed: number): I
 const patchGeometry = bladeGeometry();
 
 export class GrassView {
-  readonly mesh: InstancedMesh;
-  /** Finger: x, z, radius, strength 0..1. */
-  private readonly press = { value: new Vector4(0, 0, PRESS_RADIUS, 0) };
-  private pressedAt = -10;
+  readonly group = new Group();
+  private readonly mesh: InstancedMesh;
+  private readonly heads: InstancedMesh;
   private blades: Blade[] = [];
   private tufts: Tuft[] = [];
   private signature = '';
-  private readonly m = new Matrix4();
   private readonly o = new Object3D();
 
   constructor() {
-    const material = new MeshStandardMaterial({ side: DoubleSide, roughness: 0.85, color: '#ffffff' });
-    material.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
-      Object.assign(shader.uniforms, windUniforms);
-      shader.uniforms.uPress = this.press;
-      shader.vertexShader = `${WIND_GLSL}\nuniform vec4 uPress;\n${shader.vertexShader}`.replace(
-        '#include <project_vertex>',
-        `vec4 mvPosition = vec4(transformed, 1.0);
-        vec4 root = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-        mvPosition = instanceMatrix * mvPosition;
-        float h = max(mvPosition.y - root.y, 0.0);
-        // Wind with gust waves: blade tips move more.
-        mvPosition.xz += windOffset(root.xyz, h * h * 2.2 + h * 0.15);
-        // Under the finger: pushed outward from the center and bent down.
-        vec2 d = root.xz - uPress.xy;
-        float f = uPress.w * max(1.0 - dot(d, d) / (uPress.z * uPress.z), 0.0);
-        mvPosition.xz += normalize(d + 1e-4) * f * h * 1.6;
-        mvPosition.y -= f * h * 0.6;
-        mvPosition = modelViewMatrix * mvPosition;
-        gl_Position = projectionMatrix * mvPosition;`,
-      );
-    };
-    this.mesh = new InstancedMesh(bladeGeometry(), material, BLADES_TOTAL);
+    this.mesh = new InstancedMesh(bladeGeometry(), grassMaterial(false), BLADES_TOTAL);
+    this.heads = new InstancedMesh(flowerGeometry(), grassMaterial(true), FLOWERS);
     // Grass casts no shadows (thousands of blades in the shadow pass are the main slowdown), only receives.
-    this.mesh.receiveShadow = true;
-    this.mesh.frustumCulled = false;
+    for (const m of [this.mesh, this.heads]) {
+      m.receiveShadow = true;
+      m.frustumCulled = false;
+      this.group.add(m);
+    }
   }
 
   /** New tufts (new game / load): rebuild the blades. */
@@ -120,18 +160,19 @@ export class GrassView {
     this.signature = '';
     const rng = createRng(subSeed(seed, 3000));
     const color = new Color();
-    const half = PLINTH_SIZE / 2 - 0.08;
-    const house = FLOOR_SIZE / 2 + 0.04;
-    this.blades = [];
-    while (this.blades.length < BLADES_TOTAL) {
-      const x = range(rng, -half, half);
-      const z = range(rng, -half, half);
-      if (Math.max(Math.abs(x), Math.abs(z)) < house) continue;
-      // Path from the entrance to the pier has no grass (in entrance-side space).
-      const a = (entranceSide * Math.PI) / 2;
+    const half = PLINTH_SIZE / 2 - DECK_WIDTH + 0.02;
+    // Blades lean ~0.25 m, so they keep clear of the boardwalk around the house.
+    const house = FLOOR_SIZE / 2 + HOUSE_DECK + 0.2;
+    const a = (entranceSide * Math.PI) / 2;
+    const free = (x: number, z: number) => {
+      const r = Math.max(Math.abs(x), Math.abs(z));
+      if (r < house || r > half) return false;
+      // Path from the entrance to the boardwalk has no grass (in entrance-side space).
       const lx = x * Math.cos(a) - z * Math.sin(a);
       const lz = x * Math.sin(a) + z * Math.cos(a);
-      if (lz > 0 && Math.abs(lx - PATH_X) < PATH_HALF + 0.03) continue;
+      return !(lz > 0 && Math.abs(lx - PATH_X) < PATH_HALF + 0.03);
+    };
+    const nearest = (x: number, z: number) => {
       let tuft = 0;
       let best = Infinity;
       tufts.forEach((t, i) => {
@@ -141,48 +182,82 @@ export class GrassView {
           tuft = i;
         }
       });
-      color.setHSL(range(rng, 0.22, 0.3), range(rng, 0.45, 0.65), range(rng, 0.28, 0.45));
-      this.mesh.setColorAt(this.blades.length, color);
+      return tuft;
+    };
+    this.blades = [];
+    let flowers = 0;
+    for (let guard = 0; this.blades.length < BLADES_TOTAL && guard < BLADES_TOTAL * 20 && tufts.length; guard++) {
+      const n = this.blades.length;
+      const kind: Blade['kind'] =
+        n < CLUMP_BLADES + SCATTER_BLADES ? 'blade' : n < CLUMP_BLADES + SCATTER_BLADES + TALL_STEMS ? 'tall' : 'flower';
+      let x: number;
+      let z: number;
+      if (n < CLUMP_BLADES || kind === 'flower') {
+        // Clumps: denser toward the tuft center; flowers grow in and around them.
+        const t = tufts[Math.floor(rng() * tufts.length)]!;
+        const r = CLUMP_RADIUS * Math.sqrt(rng()) * (kind === 'flower' ? 1.2 : 1);
+        const ang = rng() * Math.PI * 2;
+        x = t.x + Math.cos(ang) * r;
+        z = t.z + Math.sin(ang) * r;
+      } else {
+        x = range(rng, -half, half);
+        z = range(rng, -half, half);
+      }
+      if (!free(x, z)) continue;
+      if (kind === 'flower') {
+        color.set(FLOWER_COLORS[Math.floor(rng() * FLOWER_COLORS.length)]!);
+        this.heads.setColorAt(flowers++, color);
+        color.setHSL(range(rng, 0.25, 0.3), 0.5, range(rng, 0.3, 0.38));
+      } else if (kind === 'tall') {
+        // Tall stems are paler, drier.
+        color.setHSL(range(rng, 0.17, 0.24), range(rng, 0.35, 0.5), range(rng, 0.42, 0.55));
+      } else {
+        color.setHSL(range(rng, 0.22, 0.3), range(rng, 0.45, 0.65), range(rng, 0.28, 0.45));
+      }
+      this.mesh.setColorAt(n, color);
       this.blades.push({
+        kind,
         x,
         z,
-        tuft,
+        tuft: nearest(x, z),
         turn: rng() * Math.PI * 2,
-        height: range(rng, 0.12, 0.26),
-        width: range(rng, 0.028, 0.042),
+        // Lower next to the house boardwalk, so it stays in sight.
+        height: (kind === 'tall' ? range(rng, 0.7, 1.05) : kind === 'flower' ? range(rng, 0.3, 0.48) : range(rng, 0.2, 0.4)) *
+          Math.min(1, 0.45 + (Math.max(Math.abs(x), Math.abs(z)) - house) * 1.5),
+        width: kind === 'tall' ? range(rng, 0.025, 0.035) : kind === 'flower' ? 0.014 : range(rng, 0.05, 0.075),
+        head: kind === 'flower' ? range(rng, 0.05, 0.075) : 0,
       });
     }
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    this.mesh.count = this.blades.length;
+    this.heads.count = flowers;
+    for (const m of [this.mesh, this.heads]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
   }
 
-  /** Finger drags over grass (x, z on the slab). */
-  pressAt(x: number, z: number, time: number): void {
-    this.press.value.x = x;
-    this.press.value.y = z;
-    this.press.value.w = 1;
-    this.pressedAt = time;
-  }
-
-  update(time: number): void {
-    // Released: grass straightens back.
-    const since = time - this.pressedAt;
-    if (since > 0.08) this.press.value.w = Math.max(0, 1 - (since - 0.08) / PRESS_FADE_S);
+  update(): void {
     // Recompute matrices only when growth changed noticeably.
     const sig = this.tufts.map(t => Math.round(t.g * 50)).join(',');
     if (sig === this.signature) return;
     this.signature = sig;
 
+    let flower = 0;
     this.blades.forEach((b, i) => {
-      // The carpet is always there; as tufts grow it gets taller and denser.
+      // The grass is always there; as tufts grow it gets taller. Flowers open on grown grass.
       const g = this.tufts[b.tuft]?.g ?? 0;
-      const s = 0.55 + 0.45 * g;
+      const s = 0.45 + 0.55 * g;
       this.o.position.set(b.x, PLINTH_TOP + 0.06, b.z);
       this.o.rotation.set(0, b.turn, 0);
-      this.o.scale.set(b.width, b.height * s, 1);
+      // Flower stalks stay almost straight, so the head sits right on top.
+      this.o.scale.set(b.width, b.height * s, b.kind === 'flower' ? 0.1 : 1);
       this.o.updateMatrix();
-      this.m.copy(this.o.matrix);
-      this.mesh.setMatrixAt(i, this.m);
+      this.mesh.setMatrixAt(i, this.o.matrix);
+      if (b.kind === 'flower') {
+        const open = Math.max(0.0001, Math.min(1, (g - 0.3) / 0.4)) * b.head;
+        this.o.scale.set(open, b.height * s, open);
+        this.o.updateMatrix();
+        this.heads.setMatrixAt(flower++, this.o.matrix);
+      }
     });
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.heads.instanceMatrix.needsUpdate = true;
   }
 }

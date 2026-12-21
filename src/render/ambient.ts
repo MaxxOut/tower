@@ -45,7 +45,7 @@ interface Bird {
 }
 
 /**
- * Windsock: a pole at the slab corner with a striped open fabric cone. Turns with the wind,
+ * Windsock: a short pole on the roof corner with a striped open fabric cone. Turns with the wind,
  * nearly horizontal in strong wind, droops in light wind; the tip flutters.
  */
 class WindSock {
@@ -91,8 +91,9 @@ export class AmbientLife {
   private readonly rng = createRng(99);
   private readonly sock = new WindSock();
 
-  constructor(sockAt: { x: number; y: number; z: number }) {
-    this.sock.group.position.set(sockAt.x, sockAt.y, sockAt.z);
+  constructor() {
+    // Shorter than on the ground: it stands on the roof.
+    this.sock.group.scale.setScalar(0.7);
     this.group.add(this.sock.group);
     for (let i = 0; i < STREAKS; i++) {
       const geo = new BufferGeometry();
@@ -152,6 +153,11 @@ export class AmbientLife {
   }
 
   /** `day`: 0 at night … 1 by day; `wind`: wind strength (more = more frequent, brighter gusts). */
+  /** Where the windsock stands (the roof corner, see TowerView.sockAnchor). */
+  setSockAt(p: { x: number; y: number; z: number }): void {
+    this.sock.group.position.set(p.x, p.y, p.z);
+  }
+
   update(time: number, day: number, wind: number, towerHeight: number): void {
     this.sock.update(time, wind);
     for (const s of this.streaks) {

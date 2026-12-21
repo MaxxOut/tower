@@ -3,6 +3,7 @@ import {
   LineBasicMaterial, Mesh, MeshStandardMaterial, SphereGeometry, type Texture, TubeGeometry, CatmullRomCurve3,
   Vector3,
 } from 'three';
+import { mergeStatic } from './merge';
 import { floorTexture } from './textures';
 
 /**
@@ -58,7 +59,8 @@ export function setInteriorNight(night: number, time: number): void {
 function box(w: number, h: number, d: number, m: MeshStandardMaterial, x = 0, y = 0, z = 0): Mesh {
   const mesh = new Mesh(new BoxGeometry(w, h, d), m);
   mesh.position.set(x, y + h / 2, z);
-  mesh.castShadow = true;
+  // Furniture stands indoors: no shadows cast (they'd only fall on the room floor, costly and barely seen).
+  mesh.castShadow = false;
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -222,7 +224,8 @@ export function bookshelf(rngSeed: number): Group {
  * `waterY` — water level relative to the mount point (negative). Sway — `swayRod`.
  */
 const LINE_POINTS = 14;
-export function fishingRod(waterY: number): Group {
+/** `reach`: how far out (from the rod's base, along +Z) the float lands — past the slab, in the water. */
+export function fishingRod(waterY: number, reach = 0): Group {
   const g = new Group();
   const len = 1.3;
   const tilt = 0.75; // from vertical
@@ -243,7 +246,7 @@ export function fishingRod(waterY: number): Group {
   const bottom = new Mesh(new SphereGeometry(0.03, 8, 6, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), floatWhite);
   float.add(top, bottom);
   g.add(float);
-  g.userData.rod = { line, float, tipY: Math.cos(tilt) * len, tipZ: Math.sin(tilt) * len, waterY };
+  g.userData.rod = { line, float, tipY: Math.cos(tilt) * len, tipZ: Math.sin(tilt) * len, waterY, reach };
   swayRod(g, 0);
   return g;
 }
@@ -254,10 +257,10 @@ const floatWhite = new MeshStandardMaterial({ color: '#F2EFE8', roughness: 0.5 }
 /** Line sways and sags in an arc; float bobs on the water. */
 export function swayRod(g: Group, time: number): void {
   const r = g.userData.rod as
-    | { line: Line; float: Group; tipY: number; tipZ: number; waterY: number }
+    | { line: Line; float: Group; tipY: number; tipZ: number; waterY: number; reach: number }
     | undefined;
   if (!r) return;
-  const fz = r.tipZ + 0.35 + Math.sin(time * 0.4) * 0.05;
+  const fz = Math.max(r.tipZ + 0.35, r.reach) + Math.sin(time * 0.4) * 0.05;
   const fx = Math.sin(time * 0.6) * 0.06;
   const fy = r.waterY + 0.01 + Math.sin(time * 2.2) * 0.012;
   r.float.position.set(fx, fy, fz);
@@ -310,12 +313,115 @@ export function cat(color: number, pose: 'sit' | 'lie'): Group {
   g.add(tail);
   g.userData.tail = tail;
   g.traverse(o => (o.castShadow = true));
+  // Everything but the swaying tail is one piece.
+  mergeStatic(g, new Set([tail]));
   return g;
 }
 
 export function swayCat(c: Group, time: number, phase: number): void {
   const tail = c.userData.tail as Group | undefined;
   if (tail) tail.rotation.y = Math.sin(time * 1.6 + phase) * 0.5;
+}
+
+/**
+ * Sun lounger, feet toward +Z: frame on four legs, a cushioned seat and a raised back hinged to it;
+ * optionally an umbrella beside it.
+ */
+const loungerCushion = new MeshStandardMaterial({ color: '#F1E4CC', roughness: 1 });
+const umbrellaCloth = new MeshStandardMaterial({ color: '#E46F5B', roughness: 0.8, side: 2 });
+export function sunLounger(umbrella = false): Group {
+  const g = new Group();
+  const w = 0.3;
+  const y = 0.15;
+  for (const x of [-w / 2 + 0.015, w / 2 - 0.015]) {
+    const rail = box(0.03, 0.03, 0.62, roomMat.wood, x, y - 0.03, 0.02);
+    g.add(rail);
+    for (const z of [-0.24, 0.28]) {
+      const leg = new Mesh(new CylinderGeometry(0.01, 0.01, y - 0.02, 5), roomMat.metal);
+      leg.position.set(x, (y - 0.02) / 2, z);
+      leg.castShadow = false;
+      g.add(leg);
+    }
+  }
+  g.add(box(w, 0.035, 0.4, loungerCushion, 0, y, 0.1));
+  // Back: hinged at the seat's rear edge, raised by `tilt`.
+  const tilt = 0.85;
+  const len = 0.3;
+  const back = box(w, 0.035, len, loungerCushion);
+  back.position.set(0, y + 0.02 + Math.sin(tilt) * len / 2, -0.1 - Math.cos(tilt) * len / 2);
+  back.rotation.x = tilt;
+  g.add(back);
+  // Side table with a cocktail.
+  const table = new Group();
+  table.add(box(0.12, 0.012, 0.12, roomMat.wood, 0, 0.17, 0));
+  table.add(box(0.02, 0.17, 0.02, roomMat.wood));
+  table.add(cocktail().translateY(0.182));
+  table.position.set(-w / 2 - 0.1, 0, 0.05);
+  g.add(table);
+  if (umbrella) {
+    const pole = new Mesh(new CylinderGeometry(0.012, 0.012, 1.0, 6), roomMat.metal);
+    pole.position.set(0.3, 0.5, -0.1);
+    const canopy = new Mesh(new ConeGeometry(0.45, 0.18, 8, 1, true), umbrellaCloth);
+    canopy.position.set(0.3, 1.0, -0.1);
+    // The umbrella is outdoors and big: its shadow reads on the roof.
+    pole.castShadow = canopy.castShadow = true;
+    g.add(pole, canopy);
+  }
+  return g;
+}
+
+/** Framed picture, hanging from y = 0 at its center, facing +Z: frame, a "painting" in two color blocks. */
+const paintings = ['#C96F4A', '#4F7FA6', '#7FA05A', '#D9B44A', '#9A6BA0'].map(c => interior(c, 0.9));
+export function picture(seed: number): Group {
+  const g = new Group();
+  const w = 0.26 + (seed % 3) * 0.05;
+  const h = 0.2 + (seed % 2) * 0.06;
+  const frame = new Mesh(new BoxGeometry(w, h, 0.02), roomMat.wood);
+  const canvas = new Mesh(new BoxGeometry(w - 0.04, h - 0.04, 0.005), roomMat.ivory);
+  canvas.position.z = 0.011;
+  const block = new Mesh(new BoxGeometry((w - 0.04) * 0.55, (h - 0.04) * 0.6, 0.004), paintings[seed % paintings.length]!);
+  block.position.set(-(w - 0.04) * 0.12, -(h - 0.04) * 0.1, 0.015);
+  const sun = new Mesh(new CylinderGeometry(0.025, 0.025, 0.004, 10), paintings[(seed + 2) % paintings.length]!);
+  sun.rotation.x = Math.PI / 2;
+  sun.position.set((w - 0.04) * 0.28, (h - 0.04) * 0.25, 0.015);
+  g.add(frame, canvas, block, sun);
+  return g;
+}
+
+/** Floor lamp: round base, thin stem, a fabric shade with a bulb glowing at night. */
+export function floorLamp(): Group {
+  const g = new Group();
+  const base = new Mesh(new CylinderGeometry(0.06, 0.07, 0.02, 10), roomMat.dark);
+  base.position.y = 0.01;
+  const stem = new Mesh(new CylinderGeometry(0.008, 0.008, 0.7, 5), roomMat.metal);
+  stem.position.y = 0.37;
+  const shade = new Mesh(new CylinderGeometry(0.07, 0.1, 0.13, 10, 1, true), roomMat.linen);
+  shade.position.y = 0.76;
+  const light = new Mesh(new SphereGeometry(0.03, 6, 4), bulb);
+  light.position.y = 0.73;
+  g.add(base, stem, shade, light);
+  return g;
+}
+
+/** Cocktail glass: tall glass with an orange drink, a straw and a lemon slice on the rim. */
+const glassMat = new MeshStandardMaterial({ color: '#E8F3F6', roughness: 0.1, metalness: 0.1 });
+const drinkMat = new MeshStandardMaterial({ color: '#F28C38', roughness: 0.3, emissive: '#F28C38', emissiveIntensity: 0.15 });
+const strawMat = new MeshStandardMaterial({ color: '#E8475F', roughness: 0.5 });
+const lemonMat = new MeshStandardMaterial({ color: '#F6D84A', roughness: 0.6 });
+function cocktail(): Group {
+  const g = new Group();
+  const glass = new Mesh(new CylinderGeometry(0.022, 0.016, 0.07, 10), glassMat);
+  glass.position.y = 0.035;
+  const drink = new Mesh(new CylinderGeometry(0.023, 0.017, 0.05, 10), drinkMat);
+  drink.position.y = 0.03;
+  const straw = new Mesh(new CylinderGeometry(0.003, 0.003, 0.1, 4), strawMat);
+  straw.position.set(0.008, 0.075, 0);
+  straw.rotation.z = -0.25;
+  const lemon = new Mesh(new CylinderGeometry(0.016, 0.016, 0.004, 10), lemonMat);
+  lemon.rotation.x = Math.PI / 2;
+  lemon.position.set(-0.02, 0.068, 0);
+  g.add(glass, drink, straw, lemon);
+  return g;
 }
 
 /** Fireplace: brick surround, dark firebox and live fire (flickers — `flickerFires`). */

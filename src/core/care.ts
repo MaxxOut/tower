@@ -1,5 +1,5 @@
 import {
-  CONDITION_DIRT, DIRT_CELLS, DIRT_COLS, DIRT_FULL_MS, DIRT_ROWS, DIRT_VISIBLE, FLOOR_HEIGHT,
+  CONDITION_DIRT, DECK_WIDTH, HOUSE_DECK, DIRT_CELLS, DIRT_COLS, DIRT_FULL_MS, DIRT_ROWS, DIRT_VISIBLE, FLOOR_HEIGHT,
   FLOOR_SIZE, GRASS_FULL_MS, GRASS_TUFTS, IVY_CLIMB, PLINTH_SIZE, WIPE_RADIUS, WIPE_STRENGTH,
 } from './config';
 import { createRng, range, subSeed } from './rng';
@@ -24,8 +24,8 @@ export interface Tuft {
 /** Grass tufts in slab cracks, more often near house walls and the slab edge. None under the house. */
 export function generateGrass(seed: number): Tuft[] {
   const rng = createRng(subSeed(seed, 1000));
-  const half = PLINTH_SIZE / 2 - 0.15;
-  const house = FLOOR_SIZE / 2 + 0.3;
+  const half = PLINTH_SIZE / 2 - DECK_WIDTH - 0.1;
+  const house = FLOOR_SIZE / 2 + HOUSE_DECK + 0.1;
   const tufts: Tuft[] = [];
   for (let guard = 0; tufts.length < GRASS_TUFTS && guard < 5000; guard++) {
     const x = range(rng, -half, half);
@@ -33,7 +33,7 @@ export function generateGrass(seed: number): Tuft[] {
     const fromHouse = Math.max(Math.abs(x), Math.abs(z)) - house;
     if (fromHouse < 0) continue;
     const fromEdge = half - Math.max(Math.abs(x), Math.abs(z));
-    // Closer to the house wall or the edge is more likely.
+    // Closer to the house wall or the boardwalk is more likely.
     const near = Math.min(fromHouse, fromEdge);
     if (rng() > 0.25 + 0.75 * Math.exp(-near * 4)) continue;
     if (tufts.some(t => Math.hypot(t.x - x, t.z - z) < 0.22)) continue;

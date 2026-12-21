@@ -14,7 +14,7 @@ const TIMES: { label: string; phase: number | null }[] = [
   { label: '07:00', phase: 7 / 24 },
   { label: '12:00', phase: 0.5 },
   { label: '18:00', phase: 18 / 24 },
-  { label: '00:00', phase: 0.98 },
+  { label: '00:00', phase: 0 },
 ];
 const WEATHERS: { label: string; icon: string; id: Weather }[] = [
   { label: 'Clear', icon: '☀', id: 'clear' },
@@ -75,8 +75,8 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true)
       </button>
       <div v-if="open === 'time'" class="menu card">
         <button
-          v-for="t in TIMES" :key="t.label" :class="{ on: controls.devPhase === t.phase }"
-          @click="controls.devPhase = t.phase; open = null"
+          v-for="t in TIMES" :key="t.label" :class="{ on: t.phase === null && !controls.timeShifted }"
+          @click="controls.timeJump = t.phase ?? 'auto'; open = null"
         >{{ t.label }}</button>
       </div>
     </div>
@@ -96,9 +96,16 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true)
         <button @click="actions.devClearIvy(); open = null">✂ Trim</button>
       </div>
     </div>
-    <div v-if="notices.length" class="tool">
-      <button class="round icon" :class="{ alert: important }" aria-label="Notices" @click="toggle('notice')">
-        {{ important ? '⚠' : 'ℹ' }}
+    <div v-if="notices.length" class="tool centered">
+      <button class="round" :class="{ alert: important }" aria-label="Notices" @click="toggle('notice')">
+        <svg v-if="important" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.5 21.5 20h-19z" />
+          <path d="M12 10v4.5M12 17.4v.1" />
+        </svg>
+        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v5.5M12 7.6v.1" />
+        </svg>
       </button>
       <div v-if="open === 'notice'" class="menu card wide">
         <p v-for="(n, i) in notices" :key="i" :class="{ strong: n.important }">{{ n.text }}</p>
@@ -115,6 +122,11 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true)
 
 .tool {
   position: relative;
+}
+
+/* Wide hint card: centered across the bottom bar, not hanging off the button (it would run off-screen). */
+.tool.centered {
+  position: static;
 }
 
 .icon {
@@ -145,8 +157,9 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true)
 }
 
 .menu.wide {
-  width: min(280px, calc(100vw - 2 * var(--gutter) - 168px));
-  min-width: 220px;
+  left: 50%;
+  translate: -50% 0;
+  width: min(320px, 100%);
   padding: 8px 12px;
 }
 

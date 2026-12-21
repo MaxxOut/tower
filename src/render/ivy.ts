@@ -45,6 +45,7 @@ interface Leaf {
   roll: number;
   tilt: number;
   size: number;
+  color: Color;
 }
 
 export class IvyView {
@@ -55,7 +56,6 @@ export class IvyView {
 
   constructor(seed: number, height: number) {
     const rng = createRng(subSeed(seed, 7000));
-    const color = new Color();
     for (let side = 0; side < 4; side++) {
       for (let row = 0; row < DIRT_ROWS; row++) {
         for (let col = 0; col < DIRT_COLS; col++) {
@@ -74,6 +74,7 @@ export class IvyView {
               roll: range(rng, -0.9, 0.9),
               tilt: under ? range(rng, -0.15, 0) : range(rng, -0.9, -0.2),
               size: under ? range(rng, 0.12, 0.17) : range(rng, 0.1, 0.17),
+              color: new Color(),
             });
           }
         }
@@ -82,26 +83,27 @@ export class IvyView {
     this.mesh = new InstancedMesh(leafGeometry, leafMat, this.leaves.length);
     // Shadows from thousands of leaves are costly and barely visible: receive only.
     this.mesh.receiveShadow = true;
-    for (let i = 0; i < this.leaves.length; i++) {
-      const under = this.leaves[i]!.under;
-      color.setHSL(range(rng, 0.24, 0.31), range(rng, 0.45, 0.65), under ? range(rng, 0.13, 0.2) : range(rng, 0.24, 0.4));
-      this.mesh.setColorAt(i, color);
+    for (const l of this.leaves) {
+      l.color.setHSL(range(rng, 0.24, 0.31), range(rng, 0.45, 0.65), l.under ? range(rng, 0.13, 0.2) : range(rng, 0.24, 0.4));
     }
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    // Create the color buffer up front (the shader variant depends on it).
+    this.mesh.setColorAt(0, this.leaves[0]!.color);
     this.group.add(this.mesh);
     this.update(new Array<number>(4 * DIRT_COLS * DIRT_ROWS).fill(0));
   }
 
-  /** Rebuild from cell overgrowth (0..1). */
+  /**
+   * Rebuild from cell overgrowth (0..1). Only grown leaves are written (packed to the front, `count` cut),
+   * so a lightly overgrown house doesn't push thousands of invisible leaves through the GPU.
+   */
   update(cells: readonly number[]): void {
-    // No ivy: don't draw at all.
-    this.mesh.visible = cells.some(v => v > 0.01);
-    if (!this.mesh.visible) return;
     const half = FS / 2;
-    this.leaves.forEach((l, i) => {
+    let n = 0;
+    for (const l of this.leaves) {
       const v = cells[l.cell] ?? 0;
       // Underlayer appears slightly before the top layer.
       const k = Math.max(0, Math.min(1, (v - l.from + (l.under ? 0.08 : 0)) / 0.15));
+      if (k <= 0) continue;
       // Denser means farther from the wall (carpet volume).
       const z = half + 0.01 + l.out * v;
       const cos = Math.cos(l.turn);
@@ -110,11 +112,17 @@ export class IvyView {
       this.o.rotation.set(0, l.turn, 0);
       this.o.rotateZ(l.roll);
       this.o.rotateX(l.tilt);
-      this.o.scale.setScalar(Math.max(0.0001, l.size * k));
+      this.o.scale.setScalar(l.size * k);
       this.o.updateMatrix();
-      this.mesh.setMatrixAt(i, this.o.matrix);
-    });
+      this.mesh.setMatrixAt(n, this.o.matrix);
+      this.mesh.setColorAt(n, l.color);
+      n++;
+    }
+    this.mesh.count = n;
+    // No ivy: don't draw at all.
+    this.mesh.visible = n > 0;
     this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
   }
 
   dispose(): void {

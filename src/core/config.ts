@@ -16,6 +16,10 @@ export const PLINTH_TOP = 0.5;
 /** Thickness of soil on the slab: the ground floor stands on it. */
 export const TURF = 0.07;
 export const PLINTH_SIZE = 5.2;
+/** Wooden boardwalk along the slab edge: grass only inside it. */
+export const DECK_WIDTH = 0.5;
+/** Boardwalk around the house walls. */
+export const HOUSE_DECK = 0.35;
 
 /** Real time for a floor to go through all stages with ideal care. */
 export const FLOOR_GROW_MS = 6 * 60 * 60 * 1000;
@@ -59,15 +63,21 @@ export const ROOMS = [
  */
 export const FLOOR_KINDS = [
   { id: 'floor.balcony', spots: [0, 2] },
-  { id: 'floor.terrace', spots: [0] },
+  // No flowers on the terrace (it has its own greenery); pots placed there before stay.
+  { id: 'floor.terrace', spots: [] },
   { id: 'floor.window', spots: [0, 2] },
 ] as const;
 export type FloorKind = (typeof FLOOR_KINDS)[number]['id'];
 
+/** Glazing on balcony sides, chosen with the floor: full-wall glass, or a glass door next to a window pane. */
+export const GLAZINGS = ['glass', 'door'] as const;
+export type Glazing = (typeof GLAZINGS)[number];
+
 /** Roofs: placed once all floors are built. */
 export const ROOF_KINDS = [
   { id: 'roof.pitched', label: 'Pitched' },
-  { id: 'roof.hammock', label: 'Hammock' },
+  // Id from v0.1 (it was a hammock); now a camp cot.
+  { id: 'roof.hammock', label: 'Cot' },
   { id: 'roof.antenna', label: 'Antenna' },
   { id: 'roof.windmill', label: 'Windmill' },
   { id: 'roof.garden', label: 'Garden' },
@@ -115,8 +125,8 @@ export const DIRT_FULL_MS = 3 * 24 * 60 * 60 * 1000;
 /** Ivy level from which a cell is visible and can be torn off. */
 export const DIRT_VISIBLE = 0.12;
 /** "Finger" radius when scrubbing, in wall meters; how much dirt one stroke removes at the center. */
-export const WIPE_RADIUS = 0.28;
-export const WIPE_STRENGTH = 0.22;
+export const WIPE_RADIUS = 0.45;
+export const WIPE_STRENGTH = 0.5;
 
 /** Grass tufts on the slab. */
 export const GRASS_TUFTS = 70;

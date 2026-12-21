@@ -1,20 +1,20 @@
 import {
-  ACESFilmicToneMapping, Color, DirectionalLight, FogExp2, HemisphereLight, PCFShadowMap, Raycaster, Scene, Vector2,
+  ACESFilmicToneMapping, Color, DirectionalLight, FogExp2, HemisphereLight, type InstancedMesh, type Mesh, type Object3D, PCFShadowMap, Raycaster, Scene, Vector2,
   WebGLRenderer,
 } from 'three';
-import { FLOOR_SIZE, PLINTH_SIZE, PLINTH_TOP } from '@/core/config';
+import { FLOOR_SIZE, PLINTH_SIZE } from '@/core/config';
 import type { Tuft } from '@/core/care';
 import { nightness, sunHeight } from '@/core/time';
-import { canAddRoof, type Floor, floorBottom, type TowerState } from '@/core/tower';
+import { canAddRoof, type Floor, type TowerState } from '@/core/tower';
 import { CameraRig, type Insets } from './camera';
 import { BOTTOM_Y, WaterEnvironment } from './environment';
-import { GrassView } from './grass';
+import { GrassView, setGrassPatches } from './grass';
 import { setWindStrength, updateWind, windUniforms } from './wind';
 import { SeaLife } from './sealife';
 import { AmbientLife } from './ambient';
 import { Kites } from './kites';
 import { FallingLeaves } from './leaves';
-import { type TowerHit, TowerView, type WindowStyle } from './tower';
+import { type TowerHit, TowerView } from './tower';
 import { type Weather, WeatherView } from './weather';
 
 /** What the finger hit: floor outline, wall (u, v 0..1), flower spot, or slab (x, z in meters). */
@@ -54,7 +54,7 @@ export class View {
   private grassSource: Tuft[] | null = null;
   private readonly sea = new SeaLife(BOTTOM_Y);
   private readonly weather = new WeatherView();
-  private readonly ambient = new AmbientLife({ x: PLINTH_SIZE / 2 - 0.3, y: PLINTH_TOP + 0.06, z: PLINTH_SIZE / 2 - 0.3 });
+  private readonly ambient = new AmbientLife();
   private readonly kites = new Kites(17);
   private readonly fallingLeaves = new FallingLeaves();
   private towerHeight = 3;
@@ -73,7 +73,9 @@ export class View {
     private readonly canvas: HTMLCanvasElement,
     input: SceneInput,
   ) {
-    this.renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    // MSAA only on low-density screens: at 2× and up edges are fine without it, and it costs a lot of fill.
+    const antialias = devicePixelRatio < 1.5;
+    this.renderer = new WebGLRenderer({ canvas, antialias, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
@@ -88,7 +90,8 @@ export class View {
     });
 
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    // 512 is plenty for a soft PCF shadow of a small diorama, and 4× cheaper to render and sample than 1024.
+    this.sun.shadow.mapSize.set(512, 512);
     this.sun.shadow.bias = -0.0005;
     this.sun.shadow.normalBias = 0.02;
     this.sun.shadow.radius = 3;
@@ -99,14 +102,16 @@ export class View {
     sc.far = 40;
 
     this.scene.add(
-      this.hemi, this.sun, this.sun.target, this.env.group, this.tower.group, this.grass.mesh, this.sea.group,
-      this.weather.rain, this.weather.ripples, this.weather.streams, this.ambient.group, this.kites.group, this.fallingLeaves.mesh,
+      this.hemi, this.sun, this.sun.target, this.env.group, this.tower.group, this.grass.group, this.sea.group,
+      this.weather.rain, this.weather.ripples, this.ambient.group, this.kites.group, this.fallingLeaves.mesh,
     );
   }
 
-  setQuality(resolutionScale: number, shadows: boolean, caustics: boolean): void {
+  setQuality(resolutionScale: number, shadows: boolean, caustics: boolean, grass: boolean): void {
     this.resolutionScale = resolutionScale;
     this.env.caustics = caustics;
+    this.grass.group.visible = grass;
+    setGrassPatches(grass);
     if (this.renderer.shadowMap.enabled !== shadows) {
       this.renderer.shadowMap.enabled = shadows;
       // Toggling shadows recompiles shaders.
@@ -133,19 +138,10 @@ export class View {
     this.syncCare(tower);
     const b = this.tower.bounds(tower.floors.length, next !== null || canAddRoof(tower), tower.roof);
     this.towerHeight = b.height;
-    // Streams come from two roof corners (diagonally) down to the ground.
-    const top = tower.floors.at(-1);
-    if (top) {
-      const y = floorBottom(tower.floors.length) + 0.1;
-      const c = FLOOR_SIZE / 2 + 0.06;
-      const corners = [[c, c], [-c, -c]].map(([lx, lz]) => {
-        const cos = Math.cos(top.turn);
-        const sin = Math.sin(top.turn);
-        return { x: top.x + lx! * cos + lz! * sin, y, z: top.z - lx! * sin + lz! * cos };
-      });
-      this.weather.setStreams(corners, PLINTH_TOP + 0.08);
-    }
-    this.rig.fit(b.height, PLINTH_SIZE / 2, FLOOR_SIZE * 0.75);
+    this.ambient.setSockAt(this.tower.sockAnchor(tower.roof));
+    // Bottom ring through the slab corners: a low house must fit with its whole base.
+    const start = this.tower.bounds(1, true, null).height;
+    this.rig.fit(b.height, PLINTH_SIZE * 0.72, FLOOR_SIZE * 0.75, start);
   }
 
   /** Ivy, grass and pots: after care and periodically; cheap if nothing changed. */
@@ -172,21 +168,37 @@ export class View {
     this.tower.setRoofPreview(kind);
   }
 
-  setWindowStyle(style: WindowStyle): void {
-    this.tower.setWindowStyle(style);
-  }
-
-  /** Finger drags over the slab: grass flattens. */
-  pressGrass(x: number, z: number): void {
-    this.grass.pressAt(x, z, this.time);
-  }
-
   set rotateMode(on: boolean) {
     this.rig.rotateMode = on;
   }
 
   resetView(): void {
     this.rig.reset();
+  }
+
+  /** Dev: visible meshes, triangles and shadow casters per top-level scene part (where draw calls go). */
+  breakdown(): Record<string, { meshes: number; tris: number; casters: number }> {
+    const out: Record<string, { meshes: number; tris: number; casters: number }> = {};
+    const names = new Map<Object3D, string>([
+      [this.env.group, 'environment'], [this.grass.group, 'grass'], [this.sea.group, 'sea'], [this.ambient.group, 'ambient'],
+      [this.kites.group, 'kites'], [this.fallingLeaves.mesh, 'leaves'], [this.tower.group, 'tower'],
+    ]);
+    for (const top of this.scene.children) {
+      const name = names.get(top) ?? top.type;
+      top.traverseVisible(o => {
+        const m = o as Mesh;
+        if (!m.isMesh || !(m.material as { visible: boolean }).visible) return;
+        const sub = top === this.tower.group && o.parent !== top ? `tower:${kindOf(o)}` : name;
+        const e = (out[sub] ??= { meshes: 0, tris: 0, casters: 0 });
+        const g = m.geometry;
+        const count = (g.index?.count ?? g.attributes.position?.count ?? 0) / 3;
+        const instances = (m as InstancedMesh).isInstancedMesh ? (m as InstancedMesh).count : 1;
+        e.meshes++;
+        e.tris += Math.round(count * instances);
+        if (m.castShadow) e.casters++;
+      });
+    }
+    return out;
   }
 
   private pick(x: number, y: number): Hit | null {
@@ -207,7 +219,7 @@ export class View {
     this.light(phase, night, time);
     this.env.update(time, night);
     this.tower.update(time, night);
-    this.grass.update(time);
+    this.grass.update();
     updateWind(time, dt);
     this.sea.update(time);
     this.weather.update(time, dt);
@@ -255,6 +267,13 @@ export class View {
     s.setProperty('--sky-top', `#${this.skyTop.getHexString()}`);
     s.setProperty('--sky-bottom', `#${this.skyBottom.getHexString()}`);
   }
+}
+
+/** Dev: rough kind of a tower mesh for `breakdown`. */
+function kindOf(o: Object3D): string {
+  if ((o as InstancedMesh).isInstancedMesh) return 'instanced';
+  for (let p: Object3D | null = o; p; p = p.parent) if (p.userData.plant) return 'plant';
+  return 'static';
 }
 
 function skyColors(h: number, top: Color, bottom: Color): void {

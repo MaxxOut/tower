@@ -26,7 +26,7 @@ describe('save', () => {
   it('missing fields get default values', () => {
     const json = JSON.stringify({ version: SAVE_VERSION, tower: { seed: 5, floors: [{ growth: 0.5 }] } });
     const s = deserialize(json);
-    expect(s.tower.floors[0]).toMatchObject({ kind: 'floor.cube', growth: 0.5, windows: 2 });
+    expect(s.tower.floors[0]).toMatchObject({ kind: 'floor.cube', growth: 0.5, windows: 2, glazing: 'glass' });
     expect(s.tower.condition).toBe(1);
   });
 

@@ -3,6 +3,8 @@ import { ref } from 'vue';
 import { actions, hud } from '@/app/hud';
 import { DEV_TOOLS } from '@/app/devtools';
 import { batterySaver, OPTIONS, settings } from '@/app/settings';
+import { houses } from '@/app/houses';
+import { ROOF_KINDS } from '@/core/config';
 
 const emit = defineEmits<{ close: [] }>();
 const isDev = DEV_TOOLS;
@@ -25,6 +27,30 @@ async function onImport(e: Event) {
   } catch (err) {
     error.value = (err as Error).message;
   }
+}
+
+const confirmForget = ref<number | null>(null);
+const roofLabel = (id: string | null) => ROOF_KINDS.find(r => r.id === id)?.label.toLowerCase() ?? null;
+const dateLabel = (ms: number) =>
+  new Date(ms).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+async function open(seed: number) {
+  error.value = '';
+  try {
+    await actions.switchHouse(seed);
+    emit('close');
+  } catch (err) {
+    error.value = (err as Error).message;
+  }
+}
+
+function forgetHouse(seed: number) {
+  if (confirmForget.value !== seed) {
+    confirmForget.value = seed;
+    return;
+  }
+  confirmForget.value = null;
+  actions.forgetHouse(seed);
 }
 
 async function reset() {
@@ -51,18 +77,19 @@ async function reset() {
         Floors: {{ hud.floors }} of {{ hud.maxFloors }}<template v-if="hud.floors >= hud.maxFloors"> — the house is
           complete, more in future updates</template>
       </p>
-      <div class="row col">
-        <span>Glazing on balcony sides</span>
-        <div class="seg">
-          <button :class="{ active: settings.windowStyle === 'glass' }" @click="settings.windowStyle = 'glass'">
-            Full glass
-          </button>
-          <button :class="{ active: settings.windowStyle === 'door' }" @click="settings.windowStyle = 'door'">
-            Door and window
-          </button>
+      <template v-if="houses.list.length">
+        <p class="house">Other houses on this device:</p>
+        <div v-for="h in houses.list" :key="h.seed" class="row other">
+          <span>
+            {{ h.floors }} {{ h.floors === 1 ? 'floor' : 'floors' }}<template v-if="roofLabel(h.roof)">, {{ roofLabel(h.roof) }} roof</template>
+            <small> · {{ dateLabel(h.savedAt) }}</small>
+          </span>
+          <span class="actions">
+            <button class="chip" @click="open(h.seed)">Open</button>
+            <button class="chip danger" @click="forgetHouse(h.seed)">{{ confirmForget === h.seed ? 'Delete?' : '✕' }}</button>
+          </span>
         </div>
-      </div>
-
+      </template>
       <h3>Graphics</h3>
       <div class="row">
         <span>FPS counter</span>
@@ -94,6 +121,10 @@ async function reset() {
         <span>Caustics</span>
         <button class="toggle" :class="{ on: settings.caustics }" @click="settings.caustics = !settings.caustics" />
       </div>
+      <div class="row">
+        <span>Grass</span>
+        <button class="toggle" :class="{ on: settings.grass }" @click="settings.grass = !settings.grass" />
+      </div>
       <button class="wide" @click="batterySaver">Battery saver · 30 FPS, 75%, no caustics</button>
 
       <h3>Time</h3>
@@ -123,7 +154,7 @@ async function reset() {
       </div>
       <input ref="fileInput" type="file" accept="application/json,.json" hidden @change="onImport" />
       <button class="wide danger" @click="reset">
-        {{ confirmReset ? 'Sure? The house starts over — tap again' : 'Start over' }}
+        {{ confirmReset ? 'Start a new house? This one stays in the list — tap again' : 'New house' }}
       </button>
       <p v-if="error" class="error">{{ error }}</p>
 
@@ -265,6 +296,24 @@ h3 {
   padding: 12px;
   border-radius: 14px;
   background: var(--card-2);
+  font-weight: 600;
+}
+
+.other small {
+  color: var(--muted);
+}
+
+.actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.chip {
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: var(--card-2);
+  font-size: 14px;
   font-weight: 600;
 }
 

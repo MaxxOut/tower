@@ -38,8 +38,12 @@ export const controls = reactive({
   picking: false,
   /** Roof selected in the picker (previewed on the house). */
   roofPreview: null as string | null,
-  /** Dev only: manual time of day (fraction of day) and weather. */
-  devPhase: null as number | null,
+  /**
+   * Dev only: jump the day to this time (fraction of day) and let it run on from there; 'auto' — back to real time.
+   * A request: the frame loop applies it and clears it. `timeShifted` — the day runs off real time.
+   */
+  timeJump: null as number | 'auto' | null,
+  timeShifted: false,
   weather: 'clear' as Weather,
 });
 
@@ -48,7 +52,11 @@ export interface Actions {
   addRoof(kind: RoofKind): void;
   exportSave(): void;
   importSave(file: File): Promise<void>;
+  /** Start a new house; the current one is kept on the shelf. */
   resetGame(): Promise<void>;
+  /** Make a shelved house (by seed) the active one; the current goes to the shelf. */
+  switchHouse(seed: number): Promise<void>;
+  forgetHouse(seed: number): void;
   saveNow(): Promise<void>;
   resetView(): void;
   /** Dev only: "away for N hours" and clear ivy. */
@@ -62,6 +70,8 @@ export const actions: Actions = {
   exportSave: () => {},
   importSave: async () => {},
   resetGame: async () => {},
+  switchHouse: async () => {},
+  forgetHouse: () => {},
   saveNow: async () => {},
   resetView: () => {},
   devSkip: () => {},

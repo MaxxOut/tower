@@ -6,6 +6,7 @@ import { applyUpdate, dismissUpdate, needRefresh } from '@/app/update';
 import { DEV_TOOLS } from '@/app/devtools';
 import BottomTools from './BottomTools.vue';
 import FloorPicker from './FloorPicker.vue';
+import FloorProgress from './FloorProgress.vue';
 import SettingsSheet from './SettingsSheet.vue';
 
 /** Flower meter ring: circumference for r=26. */
@@ -21,17 +22,20 @@ const showSettings = ref(false);
 <template>
   <div class="hud" :class="{ night: hud.night }">
     <header class="top" data-inset="top">
-      <div class="card clock">
-        <svg v-if="!hud.night" viewBox="0 0 24 24" class="icon sun">
-          <circle cx="12" cy="12" r="4.5" fill="currentColor" />
-          <g stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
-          </g>
-        </svg>
-        <svg v-else viewBox="0 0 24 24" class="icon moon">
-          <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" fill="currentColor" />
-        </svg>
-        <div class="time">{{ hud.clock }}</div>
+      <div class="left">
+        <div class="card clock">
+          <svg v-if="!hud.night" viewBox="0 0 24 24" class="icon sun">
+            <circle cx="12" cy="12" r="4.5" fill="currentColor" />
+            <g stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+            </g>
+          </svg>
+          <svg v-else viewBox="0 0 24 24" class="icon moon">
+            <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" fill="currentColor" />
+          </svg>
+          <div class="time">{{ hud.clock }}</div>
+        </div>
+        <div v-if="settings.showFps" class="fps">{{ hud.fps }} fps</div>
       </div>
       <div class="right">
         <div class="buttons">
@@ -40,8 +44,8 @@ const showSettings = ref(false);
             @click="controls.rotate = !controls.rotate"
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 12a9 4 0 0 0 15.5 2.8M21 12a9 4 0 0 0-15.5-2.8" />
-              <path d="M18 18l.5-3.2 3 1M6 6l-.5 3.2-3-1" />
+              <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+              <path d="M20 4v4.5h-4.5" />
             </svg>
           </button>
           <button class="round" aria-label="Settings" @click="showSettings = true">
@@ -52,7 +56,6 @@ const showSettings = ref(false);
             </svg>
           </button>
         </div>
-        <div v-if="settings.showFps" class="fps card">{{ hud.fps }} fps</div>
       </div>
     </header>
 
@@ -93,6 +96,7 @@ const showSettings = ref(false);
           </svg>
         </button>
       </div>
+      <FloorProgress />
     </footer>
 
     <SettingsSheet v-if="showSettings" @close="showSettings = false" />
@@ -164,9 +168,16 @@ const showSettings = ref(false);
   gap: 8px;
 }
 
+.left {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+/* Plain text under the clock, no card. */
 .fps {
-  padding: 3px 10px;
-  border-radius: 10px;
+  padding: 0 6px;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--muted);
@@ -218,20 +229,6 @@ const showSettings = ref(false);
 
 .grow {
   flex: 1;
-}
-
-.bar {
-  margin-top: 8px;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--card-2);
-  overflow: hidden;
-}
-.bar > div {
-  height: 100%;
-  border-radius: 3px;
-  background: var(--accent);
-  transition: width 0.3s;
 }
 
 .row-bottom {

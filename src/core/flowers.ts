@@ -27,7 +27,7 @@ export function createFlowers(): FlowerState {
 
 const BALCONY_STAGE = STAGES.findIndex(s => s.id === 'balcony');
 
-/** Floor sides with flower spots: balconies, terrace, window boxes; on the ground floor, by the entrance. */
+/** Floor sides with flower spots: balconies, window rings; on the ground floor, by the entrance. Not the terrace. */
 export function spotSides(floor: Floor, index: number): number[] {
   if (stageOf(floor.growth) < BALCONY_STAGE) return [];
   const kind = floorKind(floor, index);

@@ -1,16 +1,22 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { actions, controls, hud } from '@/app/hud';
-import { type FloorKind, ROOF_KINDS, type RoofKind, WALL_COLORS } from '@/core/config';
+import { type FloorKind, type Glazing, ROOF_KINDS, type RoofKind, WALL_COLORS } from '@/core/config';
 
-/** New floor picker: style (balcony / terrace / windows) and pastel color. */
+/** New floor picker: style (balcony / terrace / windows), glazing for balconies and pastel color. */
 const KINDS: { id: FloorKind; label: string }[] = [
   { id: 'floor.balcony', label: 'Balconies' },
   { id: 'floor.terrace', label: 'Terrace' },
   { id: 'floor.window', label: 'Windows' },
 ];
 
+const GLAZING: { id: Glazing; label: string }[] = [
+  { id: 'glass', label: 'Full glass' },
+  { id: 'door', label: 'Door + window' },
+];
+
 const kind = ref<FloorKind>('floor.balcony');
+const glazing = ref<Glazing>('glass');
 const color = ref<string>(WALL_COLORS[0]);
 const roof = ref<RoofKind>('roof.pitched');
 
@@ -50,13 +56,18 @@ onBeforeUnmount(() => {
         {{ k.label }}
       </button>
     </div>
+    <div v-if="kind === 'floor.balcony'" class="seg glazing">
+      <button v-for="g in GLAZING" :key="g.id" :class="{ active: glazing === g.id }" @click="glazing = g.id">
+        {{ g.label }}
+      </button>
+    </div>
     <div class="swatches">
       <button
         v-for="c in WALL_COLORS" :key="c" class="swatch" :class="{ active: color === c }"
         :style="{ background: c }" :aria-label="c" @click="color = c"
       />
     </div>
-    <button class="place" @click="actions.addFloor({ kind, color })">Build the floor</button>
+    <button class="place" @click="actions.addFloor({ kind, color, glazing })">Build the floor</button>
   </div>
 </template>
 
@@ -103,6 +114,10 @@ onBeforeUnmount(() => {
   color: var(--accent);
   font-weight: 650;
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.1);
+}
+
+.glazing {
+  margin-top: 8px;
 }
 
 .roofs {

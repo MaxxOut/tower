@@ -55,7 +55,7 @@ export const BUSH_RED: PlantShape = { ...BUSH, hue: 0.93, sat: 0.55, light: 0.35
 export const BUSH_FLOWERING: PlantShape = { ...BUSH, blossoms: 3 };
 export const PALM: PlantShape = {
   height: 0.45, stems: 1, branches: 0, levels: 0, spread: 0,
-  leavesPerTip: 11, clump: 0.02, leaf: 0.11, radius: 0.025, bark: '#8B7355', hue: 0.28, fronds: true,
+  leavesPerTip: 18, clump: 0.02, leaf: 0.11, radius: 0.025, bark: '#8B7355', hue: 0.28, fronds: true,
 };
 /** Variants for balcony boxes: chosen by seed. */
 export const BALCONY_PLANTS = [BUSH, BUSH_DARK, BUSH_RED, BUSH_FLOWERING, PALM, BUSH_FLOWERING];
@@ -68,6 +68,23 @@ const leafGeo = (() => {
   s.quadraticCurveTo(0.5, 0.35, 0, 1);
   s.quadraticCurveTo(-0.5, 0.35, 0, 0);
   return new ShapeGeometry(s, 3);
+})();
+
+/** Palm frond: a long narrow leaf bent along its length, so it arcs out and hangs down. */
+const frondGeo = (() => {
+  const s = new Shape();
+  s.moveTo(0, 0);
+  s.quadraticCurveTo(0.42, 0.3, 0, 1);
+  s.quadraticCurveTo(-0.42, 0.3, 0, 0);
+  const g = new ShapeGeometry(s, 8);
+  const pos = g.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) {
+    const t = pos.getY(i);
+    // Bend out of the leaf plane (toward +Z, which the frond's tilt turns outward and down).
+    pos.setXYZ(i, pos.getX(i), t - 0.25 * t * t * t, 0.55 * t * t);
+  }
+  g.computeVertexNormals();
+  return g;
 })();
 
 const leafMat = windDriven(
@@ -129,7 +146,7 @@ export function makePlant(seed: number, shape: PlantShape): Group {
 
   // Crown: leaves around branch tips, pointing outward and up.
   const count = tips.length * shape.leavesPerTip;
-  const leaves = new InstancedMesh(leafGeo, leafMat, count);
+  const leaves = new InstancedMesh(shape.fronds ? frondGeo : leafGeo, leafMat, count);
   leaves.castShadow = true;
   leaves.receiveShadow = true;
   const o = new Object3D();
@@ -143,11 +160,12 @@ export function makePlant(seed: number, shape: PlantShape): Group {
       );
       o.position.copy(tip).add(off);
       if (shape.fronds) {
-        // Palm: long leaf from the top outward, arcing down.
+        // Palm: fronds fan out from the top, rising a little and arcing down (the bend is in the geometry).
         o.position.copy(tip);
         o.rotation.set(0, (j / shape.leavesPerTip) * Math.PI * 2 + rng() * 0.3, 0);
-        o.rotateX(range(rng, 0.9, 1.6));
-        o.scale.set(shape.leaf * 0.9, shape.leaf * range(rng, 3.2, 4.2), shape.leaf);
+        o.rotateX(j % 3 === 0 ? range(rng, 0.25, 0.6) : range(rng, 0.6, 1.1));
+        const len = shape.leaf * range(rng, 3.4, 4.4);
+        o.scale.set(shape.leaf * 1.1, len, len);
       } else {
         o.lookAt(o.position.clone().add(off).add(new Vector3(0, 0.4, 0)));
         o.rotateX(Math.PI / 2 + range(rng, -0.4, 0.4));
@@ -197,5 +215,6 @@ export function makePlant(seed: number, shape: PlantShape): Group {
     group.add(new Mesh(mergeGeometries(petals)!, bloom), new Mesh(mergeGeometries(centers)!, center));
   }
   group.userData.leafHue = shape.hue;
+  group.userData.plant = true;
   return group;
 }

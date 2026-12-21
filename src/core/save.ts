@@ -84,6 +84,7 @@ function floorDefaults(raw: Record<string, unknown>): Floor {
     z: num(raw.z, 0),
     turn: num(raw.turn, 0),
     windows: num(raw.windows, 2),
+    glazing: typeof raw.glazing === 'string' ? raw.glazing : 'glass',
     balconySide: num(raw.balconySide, 0),
     balconyAxis: num(raw.balconyAxis, num(raw.balconySide, 0) % 2),
     room: typeof raw.room === 'string' ? raw.room : 'room.living',
