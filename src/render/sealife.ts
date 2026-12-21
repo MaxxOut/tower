@@ -1,6 +1,6 @@
 import {
   type BufferGeometry, ConeGeometry, CylinderGeometry, Euler, ExtrudeGeometry, Group, Matrix4, Mesh,
-  MeshStandardMaterial, Quaternion, Shape, SphereGeometry, Vector3,
+  MeshLambertMaterial, MeshStandardMaterial, Quaternion, Shape, SphereGeometry, Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PLINTH_SIZE } from '@/core/config';
@@ -12,8 +12,8 @@ import { windDriven } from './wind';
  * Underwater life (instead of boats): fish circle the slab; starfish and seaweed on the bottom.
  * Everything gets caustics and "water depth" so it reads as underwater.
  */
-function waterMat(color: string, roughness = 0.6): MeshStandardMaterial {
-  const m = new MeshStandardMaterial({ color, roughness, flatShading: true });
+function waterMat(color: string): MeshLambertMaterial {
+  const m = new MeshLambertMaterial({ color, flatShading: true });
   addCaustics(m);
   return m;
 }
@@ -40,7 +40,7 @@ export class SeaLife {
     const tailGeo = new ConeGeometry(0.07, 0.12, 4);
     tailGeo.rotateX(Math.PI / 2);
     for (let i = 0; i < 6; i++) {
-      const m = waterMat(pick(rng, ['#F08A3C', '#F2C14E', '#5FA8D3', '#E8E1D5']), 0.4);
+      const m = waterMat(pick(rng, ['#F08A3C', '#F2C14E', '#5FA8D3', '#E8E1D5']));
       const g = new Group();
       const b = new Mesh(body, m);
       b.scale.set(0.55, 0.75, 1.3);

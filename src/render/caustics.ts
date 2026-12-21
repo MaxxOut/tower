@@ -1,9 +1,10 @@
-import { Color, type MeshStandardMaterial, type WebGLProgramParametersWithUniforms } from 'three';
+import { Color, type MeshLambertMaterial, type MeshStandardMaterial, type WebGLProgramParametersWithUniforms } from 'three';
 
 /**
  * Caustics: moving light glints on the seabed and the underwater part of the slab.
  * Procedural in the shader (after "Tileable Water Caustic" by Dave Hoskins), no textures.
- * Appended to a stock MeshStandardMaterial at the end of the shader: normal lighting, then water depth and glints on top.
+ * Appended to a stock material at the end of the shader: normal lighting, then water depth and glints on top.
+ * Computed only under water (above it the glints are zero anyway).
  */
 export const causticUniforms = {
   uCausticTime: { value: 0 },
@@ -38,7 +39,7 @@ const GLSL = /* glsl */ `
   }
 `;
 
-export function addCaustics(material: MeshStandardMaterial, scale = 0.5): void {
+export function addCaustics(material: MeshStandardMaterial | MeshLambertMaterial, scale = 0.5): void {
   material.onBeforeCompile = (shader: WebGLProgramParametersWithUniforms) => {
     Object.assign(shader.uniforms, causticUniforms);
     shader.vertexShader = `varying vec3 vCausticPos;\n${shader.vertexShader}`.replace(
@@ -55,11 +56,14 @@ ${shader.fragmentShader}`.replace(
         float under = step(vCausticPos.y, ${WATER_Y} - 0.02);
         gl_FragColor.rgb = mix(gl_FragColor.rgb, uDeepColor, clamp(-vCausticPos.y * 0.45, 0.0, 0.5) * under);
         float edgeFade = 1.0 - smoothstep(5.0, 10.0, length(vCausticPos.xz));
-        // On vertical walls the pattern also varies with height, otherwise it stretches into stripes.
-        vec2 uv = vCausticPos.xz + vCausticPos.y * vec2(0.8, 0.5);
-        float c = causticPattern(uv * ${scale.toFixed(3)}, uCausticTime * 0.5);
-        c += causticPattern(uv * ${(scale * 1.7).toFixed(3)} + 3.1, uCausticTime * 0.37) * 0.5;
-        gl_FragColor.rgb += vec3(0.85, 1.0, 1.0) * min(c, 1.5) * 0.45 * uCausticStrength * under * edgeFade;
+        float k = uCausticStrength * under * edgeFade;
+        if (k > 0.001) {
+          // On vertical walls the pattern also varies with height, otherwise it stretches into stripes.
+          vec2 uv = vCausticPos.xz + vCausticPos.y * vec2(0.8, 0.5);
+          float c = causticPattern(uv * ${scale.toFixed(3)}, uCausticTime * 0.5);
+          c += causticPattern(uv * ${(scale * 1.7).toFixed(3)} + 3.1, uCausticTime * 0.37) * 0.5;
+          gl_FragColor.rgb += vec3(0.85, 1.0, 1.0) * min(c, 1.5) * 0.45 * k;
+        }
       }`,
     );
   };

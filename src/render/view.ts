@@ -27,8 +27,11 @@ export interface SceneInput {
   care(hit: Hit | null, start: boolean): void;
 }
 
-/** Cap screen pixel ratio at 2: no visible difference, but heavy on the GPU. */
-const MAX_PIXEL_RATIO = 2;
+/**
+ * Cap on screen pixel density. Phones are fill-bound (measured: 15–18 FPS at ×2, 50 at ×1): ×1.5 looks nearly
+ * the same on a phone screen with ~45% fewer pixels than ×2. The resolution setting scales on top of it.
+ */
+const MAX_PIXEL_RATIO = 1.5;
 
 /** Sky colors (top/bottom) by sun height: the page background behind the transparent canvas. */
 const SKY = [

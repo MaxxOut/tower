@@ -1,6 +1,6 @@
 import {
   BoxGeometry, CircleGeometry, Color, DodecahedronGeometry, Group, IcosahedronGeometry,
-  InstancedMesh, Mesh, MeshStandardMaterial, Object3D, type Texture,
+  InstancedMesh, Mesh, MeshLambertMaterial, MeshStandardMaterial, Object3D, type Texture,
 } from 'three';
 import { DECK_WIDTH, FLOOR_SIZE, HOUSE_DECK, PLINTH_SIZE, PLINTH_TOP } from '@/core/config';
 import { createRng, pick, range } from '@/core/rng';
@@ -82,9 +82,9 @@ export class WaterEnvironment {
     this.group.add(water);
 
     // Bottom: sand with caustics, also fading at the edge. Drawn before the water.
-    const sand = new MeshStandardMaterial({
+    // Lambert: matte anyway, and it covers half the screen.
+    const sand = new MeshLambertMaterial({
       color: '#CBC4A0',
-      roughness: 1,
       transparent: true,
       alphaMap: radialFade(0.3),
       depthWrite: false,
@@ -131,7 +131,7 @@ export class WaterEnvironment {
   /** Stones on the bottom near the slab so the bottom reads as a bottom. */
   private stones(): Group {
     const g = new Group();
-    const mat = new MeshStandardMaterial({ color: '#9C9787', roughness: 1, flatShading: true });
+    const mat = new MeshLambertMaterial({ color: '#9C9787', flatShading: true });
     addCaustics(mat);
     const geo = new DodecahedronGeometry(1, 0);
     const rng = createRng(11);
